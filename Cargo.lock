@@ -13,8 +13,11 @@ dependencies = [
 name = "aetherwave-frontend"
 version = "0.1.0"
 dependencies = [
+ "aetherwave-renderer",
  "leptos",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

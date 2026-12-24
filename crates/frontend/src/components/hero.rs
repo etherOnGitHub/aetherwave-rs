@@ -1,4 +1,4 @@
-use super::Orbital;
+use super::GpuCanvas;
 use leptos::prelude::*;
 
 /// Homepage introduction and decorative orbital artwork.
@@ -10,21 +10,22 @@ pub fn Hero() -> impl IntoView {
             id="top"
             aria-labelledby="hero-title"
         >
-            <p class="eyebrow">
+            <GpuCanvas/>
+            <div class="hero-content">
+                <p class="eyebrow">
                 "INDEPENDENT DEVELOPER / UK"
-            </p>
+                </p>
+                <div class="hero-layout">
+                    <div>
+                        <h1 id="hero-title">
+                            "Building beyond the interface."
+                        </h1>
 
-            <div class="hero-layout">
-                <div>
-                    <h1 id="hero-title">
-                        "Building beyond the interface."
-                    </h1>
-
-                    <p class="hero-subtitle">
-                        "SOFTWARE / SYSTEMS / TEST / SOUND"
-                    </p>
+                        <p class="hero-subtitle">
+                            "SOFTWARE / SYSTEMS / TEST / SOUND"
+                        </p>
+                    </div>
                 </div>
-                <Orbital/>
             </div>
         </section>
     }

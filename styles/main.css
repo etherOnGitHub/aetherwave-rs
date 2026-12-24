@@ -259,3 +259,95 @@ h2 {
     scroll-behavior: auto;
   }
 }
+
+/* ========================================
+   GPU RENDERING ENVIRONMENT
+   ======================================== */
+
+/* Establish an isolated graphical environment. */
+.hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 560px;
+}
+
+/* Keep the text above the rendering surface. */
+.hero-content {
+  position: relative;
+  z-index: 1;
+}
+
+/* Override the previous two-column hero layout. */
+.hero .hero-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* GPU rendering container. */
+.gpu-viewport {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+
+  overflow: hidden;
+  pointer-events: none;
+
+  background: #080808;
+}
+
+/* Lightweight fallback requiring no GPU. */
+.gpu-fallback {
+  position: absolute;
+  inset: 0;
+
+  background:
+    radial-gradient(ellipse at 80% 60%,
+      #193db5 0%,
+      transparent 60%),
+    #080808;
+}
+
+/* Browser GPU rendering surface. */
+.gpu-canvas {
+  position: absolute;
+  inset: 0;
+
+  display: block;
+  width: 100%;
+  height: 100%;
+
+  opacity: 0;
+}
+
+/* Reveal the canvas after successful initialisation. */
+.gpu-canvas.gpu-ready {
+  opacity: 1;
+}
+
+/* Preserve foreground text contrast. */
+.gpu-viewport::after {
+  content: "";
+
+  position: absolute;
+  inset: 0;
+
+  background: linear-gradient(90deg,
+      rgba(8, 8, 8, 0.98) 0%,
+      rgba(8, 8, 8, 0.75) 35%,
+      rgba(8, 8, 8, 0.15) 100%);
+}
+
+.hero-content {
+  color: #fafafa;
+}
+
+.hero-content .eyebrow,
+.hero-content .hero-subtitle {
+  color: #a5dfff;
+}
+
+@media (max-width: 720px) {
+  .hero {
+    min-height: 440px;
+  }
+}
