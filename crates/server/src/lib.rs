@@ -2,34 +2,28 @@ pub mod config;
 pub mod shutdown;
 
 mod routes;
+mod shell;
 
-use axum::{
-    Router, body::Bytes, extract::State, http::header, response::IntoResponse, routing::get,
-};
+use axum::{Router, routing::get};
 
-#[derive(Clone)]
-struct AppState {
-    homepage: Bytes,
-}
+use leptos::prelude::*;
+use leptos_axum::render_app_to_stream;
+use tower_http::services::ServeDir;
 
-pub fn create_app() -> Router {
-    let state = AppState {
-        homepage: Bytes::from(routes::render_homepage()),
-    };
+pub fn create_app(options: LeptosOptions) -> Router {
+    let package_directory =
+        std::path::PathBuf::from(options.site_root.as_ref()).join(options.site_pkg_dir.as_ref());
+
+    let shell_options = options.clone();
 
     Router::new()
-        .route("/", get(index))
+        .route(
+            "/",
+            get(render_app_to_stream(move || {
+                shell::shell(shell_options.clone())
+            })),
+        )
         .route("/health", get(routes::health))
         .route("/styles.css", get(routes::styles))
-        .with_state(state)
-}
-
-async fn index(State(state): State<AppState>) -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
-        state.homepage,
-    )
+        .nest_service("/pkg", ServeDir::new(package_directory))
 }

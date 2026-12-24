@@ -17,6 +17,11 @@ tracing-subscriber.workspace = true
 # Enable native server-side rendering.
 leptos = { workspace = true, features = ["ssr"] }
 
+leptos_axum.workspace = true
+leptos_meta.workspace = true
+tower-http.workspace = true
+any_spawner = "0.3.0"
+
 # Dependencies exclusively available to tests.
 [dev-dependencies]
 tower.workspace = true

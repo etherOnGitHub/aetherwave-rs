@@ -17,6 +17,8 @@ edition = "2024"
 
 # Frontend
 leptos = { version = "0.8.23", default-features = false }
+leptos_axum = "0.8"
+leptos_meta = "0.8"
 wasm-bindgen = "0.2"
 
 # Backend
@@ -43,6 +45,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Testing
 tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs"] }
 
 [profile.release]
 lto = "thin"
@@ -53,3 +56,19 @@ strip = "symbols"
 inherits = "release"
 opt-level = "z"
 lto = true
+
+[[workspace.metadata.leptos]]
+name = "aetherwave"
+bin-package = "aetherwave-server"
+bin-features = []
+bin-default-features = true
+lib-package = "aetherwave-frontend"
+lib-features = ["hydrate"]
+lib-default-features = false
+output-name = "aetherwave"
+site-root = "target/site"
+site-pkg-dir = "pkg"
+lib-profile-release = "wasm-release"
+site-addr = "127.0.0.1:3000"
+reload-port = 3001
+browserquery = "defaults"
