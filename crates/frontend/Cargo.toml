@@ -1,0 +1,16 @@
+[package]
+name = "aetherwave-frontend"
+version = "0.1.0"
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+ssr = ["leptos/ssr"]
+hydrate = ["leptos/hydrate", "dep:wasm-bindgen"]
+
+[dependencies]
+leptos.workspace = true
+wasm-bindgen = { version = "0.2", optional = true }
