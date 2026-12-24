@@ -1,47 +1,48 @@
 [workspace]
 resolver = "3"
+
 members = [
-    "crates/server", 
-    "crates/frontend", 
-    "crates/database", 
-    "crates/renderer"
+    "crates/server",
+    "crates/frontend",
+    "crates/database",
+    "crates/renderer",
 ]
 
 default-members = ["crates/server"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.88"
 
 [workspace.dependencies]
 
+# Frontend
 leptos = { version = "0.8.23", default-features = false }
 wasm-bindgen = "0.2"
 
+# Backend
 axum = "0.8.9"
-tokio = { 
-    version = "1.53", features = [
-        "macros", 
-        "rt-multi-thread", 
-        "net"
-    ]
-}
+tokio = { version = "1", features = [
+    "macros",
+    "rt-multi-thread",
+    "net",
+    "signal",
+] }
 
-sqlx = { 
-    version = "0.8", default-features = false, features = [
-        "runtime-tokio", 
-        "tls-rustls-ring", 
-        "postgres", 
-        "migrate", 
-        "macros"
-    ] 
-}
+# Database
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio",
+    "tls-rustls-ring",
+    "postgres",
+    "migrate",
+    "macros",
+] }
 
-tracing = "0.1.43"
-tracing-subscriber = { 
-    version = "0.3.24", 
-    features = ["env-filter"]
-}
+# Observability
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Testing
+tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
 lto = "thin"

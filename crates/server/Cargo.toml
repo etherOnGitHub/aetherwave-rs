@@ -2,13 +2,21 @@
 name = "aetherwave-server"
 version = "0.1.0"
 edition.workspace = true
-rust-version.workspace = true
 
 [dependencies]
+
+# Link our local frontend crate with SSR enabled.
 aetherwave-frontend = { path = "../frontend", features = ["ssr"] }
-aetherwave-database = { path = "../database" }
+
+# Inherit shared workspace dependencies.
 axum.workspace = true
 tokio.workspace = true
-leptos = { workspace = true, features = ["ssr"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+# Enable native server-side rendering.
+leptos = { workspace = true, features = ["ssr"] }
+
+# Dependencies exclusively available to tests.
+[dev-dependencies]
+tower.workspace = true

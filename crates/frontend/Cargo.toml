@@ -8,9 +8,16 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
+
 ssr = ["leptos/ssr"]
-hydrate = ["leptos/hydrate", "dep:wasm-bindgen"]
+
+hydrate = [
+    "leptos/hydrate",
+    "dep:wasm-bindgen",
+]
 
 [dependencies]
 leptos.workspace = true
-wasm-bindgen = { version = "0.2", optional = true }
+
+# Inherit wasm-bindgen instead of declaring another version.
+wasm-bindgen = { workspace = true, optional = true }
