@@ -1,19 +1,47 @@
 [workspace]
-resolver = "2"
-members = ["crates/server", "crates/frontend", "crates/database", "crates/renderer"]
+resolver = "3"
+members = [
+    "crates/server", 
+    "crates/frontend", 
+    "crates/database", 
+    "crates/renderer"
+]
+
+default-members = ["crates/server"]
 
 [workspace.package]
 edition = "2024"
-license = "MIT"
 rust-version = "1.88"
 
 [workspace.dependencies]
-leptos = { version = "0.8", default-features = false }
-axum = "0.8"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "migrate", "macros"] }
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+leptos = { version = "0.8.23", default-features = false }
+wasm-bindgen = "0.2"
+
+axum = "0.8.9"
+tokio = { 
+    version = "1.53", features = [
+        "macros", 
+        "rt-multi-thread", 
+        "net"
+    ]
+}
+
+sqlx = { 
+    version = "0.8", default-features = false, features = [
+        "runtime-tokio", 
+        "tls-rustls-ring", 
+        "postgres", 
+        "migrate", 
+        "macros"
+    ] 
+}
+
+tracing = "0.1.43"
+tracing-subscriber = { 
+    version = "0.3.24", 
+    features = ["env-filter"]
+}
 
 [profile.release]
 lto = "thin"

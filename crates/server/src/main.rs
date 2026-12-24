@@ -1,5 +1,9 @@
 //! Sprint 01 native HTTP server. The first response is usable HTML without JS.
-use axum::{http::{header, HeaderMap}, routing::get, Router};
+use axum::{
+    Router,
+    http::{HeaderMap, header},
+    routing::get,
+};
 use leptos::prelude::*;
 use std::{env, net::SocketAddr};
 use tracing_subscriber::EnvFilter;
@@ -11,8 +15,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     // Establish the dedicated PostgreSQL connection before accepting traffic.
-    let database_url = env::var("DATABASE_URL")?;
-    let _pool = aetherwave_database::connect(&database_url).await?;
+    // let database_url = env::var("DATABASE_URL")?;
+    // let _pool = aetherwave_database::connect(&database_url).await?;
 
     let app = Router::new()
         .route("/", get(index))
@@ -30,19 +34,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 async fn index() -> (HeaderMap, String) {
     // Leptos renders real semantic content on the server immediately.
-    let body = leptos::ssr::render_to_string(|| {
-        view! { <aetherwave_frontend::App/> }
-    });
+    let body = view! {
+        <aetherwave_frontend::App/>
+    }
+    .to_html();
     let html = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"theme-color\" content=\"#080808\"><meta name=\"description\" content=\"Aetherwave: software, systems and sound. Rust-native engineering.\"><title>Aetherwave / Software, Systems, Sound</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>{body}</body></html>"
     );
     let mut headers = HeaderMap::new();
-    headers.insert(header::CONTENT_TYPE, "text/html; charset=utf-8".parse().unwrap());
+    headers.insert(
+        header::CONTENT_TYPE,
+        "text/html; charset=utf-8".parse().unwrap(),
+    );
     (headers, html)
 }
 
 async fn styles() -> (HeaderMap, &'static str) {
     let mut headers = HeaderMap::new();
-    headers.insert(header::CONTENT_TYPE, "text/css; charset=utf-8".parse().unwrap());
+    headers.insert(
+        header::CONTENT_TYPE,
+        "text/css; charset=utf-8".parse().unwrap(),
+    );
     (headers, include_str!("../../../styles/main.css"))
 }
