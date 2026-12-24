@@ -1,3 +1,4 @@
+use super::Orbital;
 use leptos::prelude::*;
 
 /// Homepage introduction and decorative orbital artwork.
@@ -20,16 +21,10 @@ pub fn Hero() -> impl IntoView {
                     </h1>
 
                     <p class="hero-subtitle">
-                        "SOFTWARE / SYSTEMS / SOUND"
+                        "SOFTWARE / SYSTEMS / TEST / SOUND"
                     </p>
                 </div>
-
-                // Decorative artwork, excluded from screen readers.
-                <div class="hero-art" aria-hidden="true">
-                    <div class="orbit orbit-one"></div>
-                    <div class="orbit orbit-two"></div>
-                    <div class="orbit orbit-three"></div>
-                </div>
+                <Orbital/>
             </div>
         </section>
     }

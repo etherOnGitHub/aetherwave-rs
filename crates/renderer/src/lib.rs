@@ -1,10 +1,21 @@
-//! The deferred graphics boundary.
-//! Deliberately no GPU initialisation on the critical HTML response path.
+#[cfg(target_arch = "wasm32")]
+mod context;
 
-/// Source for the planned procedural full-screen shader.
-pub const SPECTRUM_SHADER: &str = include_str!("../../../shaders/spectrum.wgsl");
+#[cfg(target_arch = "wasm32")]
+mod renderer;
 
-#[test]
-fn shader_source_exists() {
-    assert!(SPECTRUM_SHADER.contains("@fragment"));
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::prelude::*;
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub async fn start_renderer(canvas: web_sys::HtmlCanvasElement) -> Result<(), JsValue> {
+    let context = context::GpuContext::new(canvas)
+        .await
+        .map_err(|error| JsValue::from_str(&error))?;
+    let renderer = renderer::Renderer::new(context);
+    renderer
+        .render()
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    Ok(())
 }
