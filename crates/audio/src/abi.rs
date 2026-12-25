@@ -38,10 +38,13 @@ pub unsafe extern "C" fn audio_process(processor: *mut AudioProcessor, frames: u
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn audio_output_ptr(processor: *const AudioProcessor) -> *const f32 {
+pub unsafe extern "C" fn audio_output_ptr(
+    processor: *const AudioProcessor,
+    channel: u32,
+) -> *const f32 {
     let Some(processor) = (unsafe { processor.as_ref() }) else {
         return ptr::null();
     };
 
-    processor.output_ptr()
+    processor.output_ptr(channel)
 }

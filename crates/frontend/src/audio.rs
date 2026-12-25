@@ -57,6 +57,13 @@ impl BrowserAudio {
 
         options.set_number_of_inputs(0);
         options.set_number_of_outputs(1);
+
+        let channel_counts = js_sys::Array::new();
+
+        channel_counts.push(&JsValue::from_f64(2.0));
+
+        options.set_output_channel_count(channel_counts.as_ref());
+
         options.set_processor_options(Some(&processor_options));
 
         let node = AudioWorkletNode::new_with_options(context, "aetherwave-spectral", &options)?;

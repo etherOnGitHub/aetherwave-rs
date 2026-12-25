@@ -8,9 +8,18 @@ pub struct SpectralVoice {
 
 impl SpectralVoice {
     pub fn new(note: u8, sample_rate: f32) -> Self {
-        let frequency = 440.0 * 2.0_f32.powf((note as f32 - 69.0) / 12.0);
+        Self::detuned(note, sample_rate, 0.0, 0.0)
+    }
+
+    pub fn detuned(note: u8, sample_rate: f32, cents: f32, initial_phase: f32) -> Self {
+        let fundamental = 440.0 * 2.0_f32.powf((note as f32 - 69.0) / 12.0);
+
+        let detune_ratio = 2.0_f32.powf(cents / 1200.0);
+
+        let frequency = fundamental * detune_ratio;
+
         Self {
-            phase: 0.0,
+            phase: initial_phase.rem_euclid(1.0),
             phase_increment: frequency / sample_rate,
             ribbon: SpectralRibbon::default(),
         }

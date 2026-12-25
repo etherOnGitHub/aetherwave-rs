@@ -19,11 +19,12 @@ class SpectralWorklet extends AudioWorkletProcessor {
             throw new Error("Audio processor allocation failed");
         }
 
-        this.outputPtr = this.wasm.audio_output_ptr(
-            this.processor
-        );
+        this.outputPtrs = [
+            this.wasm.audio_output_ptr(this.processor, 0),
+            this.wasm.audio_output_ptr(this.processor, 1),
+        ];
 
-        this.samples = null;
+        this.samples = [null, null];
 
         this.port.onmessage = ({ data }) => {
             if (!this.processor) {
@@ -50,8 +51,8 @@ class SpectralWorklet extends AudioWorkletProcessor {
             this.wasm.audio_destroy(this.processor);
 
             this.processor = 0;
-            this.outputPtr = 0;
-            this.samples = null;
+            this.outputPtrs = [0, 0];
+            this.samples = [null, null];
         }
     }
 
@@ -81,21 +82,37 @@ class SpectralWorklet extends AudioWorkletProcessor {
             return true;
         }
 
-        if (
-            !this.samples ||
-            this.samples.buffer !== this.memory.buffer ||
-            this.samples.length !== frames
-        ) {
-            this.samples = new Float32Array(
-                this.memory.buffer,
-                this.outputPtr,
-                frames
-            );
+        for (let i = 0; i < 2; i++) {
+            const view = this.samples[i];
+
+            if (
+                !view ||
+                view.buffer !== this.memory.buffer ||
+                view.length !== frames
+            ) {
+                this.samples[i] = new Float32Array(
+                    this.memory.buffer,
+                    this.outputPtrs[i],
+                    frames
+                );
+            }
         }
 
-        for (const channel of channels) {
-            channel.set(this.samples);
+        if (channels.length === 1) {
+            const output = channels[0];
+
+            for (let i = 0; i < frames; i++) {
+                output[i] = (
+                    this.samples[0][i] +
+                    this.samples[1][i]
+                ) * 0.5;
+            }
+
+            return true;
         }
+
+        channels[0].set(this.samples[0]);
+        channels[1].set(this.samples[1]);
 
         return true;
     }

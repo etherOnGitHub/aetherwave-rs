@@ -1,13 +1,16 @@
-use crate::voice::SpectralVoice;
+use crate::texture::Texture;
+use crate::unison::UnisonVoice;
 
 const MAX_FRAMES: usize = 2048;
 
 pub struct AudioProcessor {
-    voice: SpectralVoice,
+    voice: UnisonVoice,
+    texture: Texture,
     sample_rate: f32,
     sample_position: u64,
 
-    output: [f32; MAX_FRAMES],
+    left: [f32; MAX_FRAMES],
+    right: [f32; MAX_FRAMES],
 
     gain: f32,
     target_gain: f32,
@@ -17,12 +20,14 @@ pub struct AudioProcessor {
 impl AudioProcessor {
     pub fn new(sample_rate: f32) -> Self {
         Self {
-            voice: SpectralVoice::new(48, sample_rate),
+            voice: UnisonVoice::new(48, sample_rate),
+            texture: Texture::new(sample_rate),
 
             sample_rate,
             sample_position: 0,
 
-            output: [0.0; MAX_FRAMES],
+            left: [0.0; MAX_FRAMES],
+            right: [0.0; MAX_FRAMES],
 
             gain: 0.0,
             target_gain: 0.0,
@@ -37,8 +42,12 @@ impl AudioProcessor {
         }
     }
 
-    pub fn output_ptr(&self) -> *const f32 {
-        self.output.as_ptr()
+    pub fn output_ptr(&self, channel: u32) -> *const f32 {
+        match channel {
+            0 => self.left.as_ptr(),
+            1 => self.right.as_ptr(),
+            _ => std::ptr::null(),
+        }
     }
 
     pub fn process(&mut self, frames: usize) -> bool {
@@ -51,9 +60,12 @@ impl AudioProcessor {
 
             self.gain += (self.target_gain - self.gain) * self.smoothing;
 
-            let sample = self.voice.next_sample(time);
+            let [left, right] = self.voice.next_sample(time);
 
-            self.output[i] = sample * self.gain;
+            let [texture_l, texture_r] = self.texture.next_sample();
+
+            self.left[i] = left * texture_l * self.gain;
+            self.right[i] = right * texture_r * self.gain;
 
             self.sample_position += 1;
         }
