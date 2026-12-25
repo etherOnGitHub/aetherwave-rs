@@ -35,7 +35,12 @@ web-sys = { version = "0.3", features = [
     "HtmlCanvasElement",
     "Element",
     "console",
+    "Performance",
+    "MediaQueryList",
 ] }
+
+bytemuck = { version = "1", features = ["derive"] }
+js-sys = "0.3"
 
 # Backend
 axum = "0.8.9"

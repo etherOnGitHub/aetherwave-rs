@@ -1,20 +1,37 @@
 use crate::context::GpuContext;
+use crate::uniforms::SceneUniforms;
+
+use wgpu::util::DeviceExt;
 
 const SHADER: &str = include_str!("../../../shaders/spectrum.wgsl");
 
 pub struct Renderer {
     context: GpuContext,
     pipeline: wgpu::RenderPipeline,
+    uniform_buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    uniforms: SceneUniforms,
 }
 
 impl Renderer {
     pub fn new(context: GpuContext) -> Self {
+        let uniforms = SceneUniforms::new(context.config.width, context.config.height);
+
+        let uniform_buffer = context
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Scene Uniform Buffer"),
+                contents: bytemuck::bytes_of(&uniforms),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+
         let shader = context
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Spectral Field Shader"),
                 source: wgpu::ShaderSource::Wgsl(SHADER.into()),
             });
+
         let pipeline = context
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -45,8 +62,26 @@ impl Renderer {
                 multiview: None,
                 cache: None,
             });
+        let bind_group_layout = pipeline.get_bind_group_layout(0);
 
-        Self { context, pipeline }
+        let bind_group = context
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Scene Bind Group"),
+                layout: &bind_group_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buffer.as_entire_binding(),
+                }],
+            });
+
+        Self {
+            context,
+            pipeline,
+            uniform_buffer,
+            bind_group,
+            uniforms,
+        }
     }
 
     pub fn render(&self) -> Result<(), wgpu::SurfaceError> {
@@ -68,7 +103,7 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -77,11 +112,21 @@ impl Renderer {
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
             pass.draw(0..3, 0..1);
         }
         self.context.queue.submit(std::iter::once(encoder.finish()));
         frame.present();
 
         Ok(())
+    }
+
+    pub fn update(&mut self, elapsed_seconds: f32) {
+        self.uniforms.time = elapsed_seconds;
+        self.context.queue.write_buffer(
+            &self.uniform_buffer,
+            0,
+            bytemuck::bytes_of(&self.uniforms),
+        );
     }
 }

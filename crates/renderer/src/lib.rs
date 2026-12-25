@@ -5,6 +5,12 @@ mod context;
 mod renderer;
 
 #[cfg(target_arch = "wasm32")]
+mod uniforms;
+
+#[cfg(target_arch = "wasm32")]
+mod animation;
+
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
 #[cfg(target_arch = "wasm32")]
@@ -17,5 +23,23 @@ pub async fn start_renderer(canvas: web_sys::HtmlCanvasElement) -> Result<(), Js
     renderer
         .render()
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
+
+    let reduced_motion = web_sys::window()
+        .and_then(|window| {
+            window
+                .match_media("(prefers-reduced-motion: reduce)")
+                .ok()
+                .flatten()
+        })
+        .is_some_and(|query| query.matches());
+
+    if !reduced_motion {
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(error) = animation::run(renderer).await {
+                web_sys::console::error_2(&"aetherwave animation stopped".into(), &error);
+            }
+        });
+    }
+
     Ok(())
 }

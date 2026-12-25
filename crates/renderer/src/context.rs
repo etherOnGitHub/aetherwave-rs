@@ -9,8 +9,19 @@ pub struct GpuContext {
 
 impl GpuContext {
     pub async fn new(canvas: HtmlCanvasElement) -> Result<Self, String> {
-        let width = canvas.width().max(1);
-        let height = canvas.height().max(1);
+        let pixel_ratio = web_sys::window()
+            .map(|window| window.device_pixel_ratio())
+            .unwrap_or(1.0);
+
+        let render_scale = pixel_ratio.clamp(1.0, 2.0);
+
+        let width = (canvas.client_width() as f64 * render_scale)
+            .round()
+            .max(1.0) as u32;
+
+        let height = (canvas.client_height() as f64 * render_scale)
+            .round()
+            .max(1.0) as u32;
 
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::BROWSER_WEBGPU,
@@ -18,7 +29,7 @@ impl GpuContext {
         });
 
         let surface = instance
-            .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
+            .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
             .map_err(|error| error.to_string())?;
 
         let adapter = instance
@@ -37,6 +48,16 @@ impl GpuContext {
             })
             .await
             .map_err(|error| error.to_string())?;
+
+        let max_dimension = device.limits().max_texture_dimension_2d;
+
+        let scale = (max_dimension as f64 / width.max(height) as f64).min(1.0);
+
+        let width = (width as f64 * scale).round().max(1.0) as u32;
+        let height = (height as f64 * scale).round().max(1.0) as u32;
+
+        canvas.set_width(width);
+        canvas.set_height(height);
 
         let config = surface
             .get_default_config(&adapter, width, height)

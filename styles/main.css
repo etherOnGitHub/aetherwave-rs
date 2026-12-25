@@ -12,6 +12,9 @@
   --blue-5: #a5dfff;
   --red-1: #a63832;
   --red-2: #e65c48;
+
+  --overscan-x: 5vw;
+  --overscan-y: 100px;
 }
 
 @media (prefers-color-scheme: light) {
@@ -49,6 +52,9 @@ a:focus-visible {
 .site-shell {
   max-width: 1440px;
   margin: auto;
+
+  position: relative;
+  isolation: isolate;
 }
 
 .skip-link {
@@ -66,11 +72,13 @@ a:focus-visible {
 
 .site-header,
 .site-footer {
+  position: relative;
   margin: 0 5%;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 18px;
+  z-index: 5;
 }
 
 .site-header {
@@ -108,10 +116,6 @@ nav a:hover,
   color: var(--blue-4);
 }
 
-.hero {
-  padding: clamp(50px, 8vw, 120px) 5% 0;
-}
-
 .eyebrow,
 .hero-subtitle {
   color: var(--muted);
@@ -131,34 +135,6 @@ h1 {
   letter-spacing: -.075em;
   line-height: .98;
   max-width: 900px;
-}
-
-.orbit-two {
-  border-color: var(--foreground);
-  transform: rotateX(65deg);
-}
-
-.orbit-three {
-  border-color: var(--red-2);
-  transform: rotate(45deg) scale(.72);
-}
-
-.orbital-reset {
-  padding: 0.75rem;
-  background: transparent;
-  color: inherit;
-  border: 1px solid var(--line);
-  font: inherit;
-  cursor: pointer;
-}
-
-.orbital-reset:hover {
-  border-color: var(--orbital-blue);
-}
-
-.orbital-reset:focus-visible {
-  outline: 2px solid var(--orbital-blue);
-  outline-offset: 3px;
 }
 
 .spectrum {
@@ -266,9 +242,9 @@ h2 {
 
 /* Establish an isolated graphical environment. */
 .hero {
+  padding: clamp(50px, 8vw, 120px) 5% 0;
   position: relative;
-  isolation: isolate;
-  overflow: hidden;
+  overflow: visible;
   min-height: 560px;
 }
 
@@ -286,13 +262,26 @@ h2 {
 /* GPU rendering container. */
 .gpu-viewport {
   position: absolute;
-  inset: 0;
-  z-index: 0;
 
-  overflow: hidden;
+  top: calc(-1 * var(--overscan-y));
+  bottom: calc(-1 * var(--overscan-y));
+
+  left: 50%;
+  width: calc(100vw + 2 * var(--overscan-x));
+  translate: -50% -50px;
+
+  z-index: -1;
+
+  overflow: visible;
   pointer-events: none;
 
-  background: #080808;
+  background: transparent;
+
+  mask-image: linear-gradient(to bottom,
+      transparent 0%,
+      var(--background) 5%,
+      var(--background) 95%,
+      transparent 100%);
 }
 
 /* Lightweight fallback requiring no GPU. */
@@ -304,7 +293,7 @@ h2 {
     radial-gradient(ellipse at 80% 60%,
       #193db5 0%,
       transparent 60%),
-    #080808;
+    var(--background);
 }
 
 /* Browser GPU rendering surface. */

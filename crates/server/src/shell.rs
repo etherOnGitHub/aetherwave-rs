@@ -10,7 +10,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <meta charset="utf-8"/>
                 <meta
                     name="viewport"
-                    content="wdith=device-width, initial-scale=1"
+                    content="width=device-width, initial-scale=1"
                 />
                 <title>"aetherwave"</title>
                 <meta
