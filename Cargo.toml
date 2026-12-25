@@ -7,7 +7,7 @@ members = [
     "crates/database",
     "crates/renderer", 
     "crates/waves", 
-    "crates/audio",
+    "crates/audio", "crates/effects",
 ]
 
 default-members = ["crates/server"]
