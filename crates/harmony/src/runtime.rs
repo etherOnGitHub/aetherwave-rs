@@ -96,6 +96,20 @@ impl HarmonicRuntime {
         self.active_mask
     }
 
+    /// MIDI 54..=77 admits two octaves of every pitch class. Compare against
+    /// their geometric midpoint to minimise distance in cents from the audible
+    /// pitch, even during a glide. At an exact tie prefer the upper octave.
+    fn register_target(pitch: PitchClass, current_hz: f64) -> f64 {
+        const LOWEST: u8 = 54;
+        let lower = LOWEST + (pitch.index() as u8 + 12 - LOWEST % 12) % 12;
+        let hz = Self::midi_to_hz(lower);
+        if current_hz < hz * std::f64::consts::SQRT_2 {
+            hz
+        } else {
+            hz * 2.0
+        }
+    }
+
     pub fn transition_to(
         &mut self,
         target: HarmonicContext,
@@ -104,17 +118,19 @@ impl HarmonicRuntime {
         let plan = self.registry.plan_transition(target)?;
         let mut trajectories = self.trajectories;
 
+        // Previously moving shared pitches keep their destination and adopt
+        // the new duration. Each departing lane overrides its destination once.
+        let mut destinations = trajectories.map(|t| t.is_active().then_some(t.target_hz()));
         for movement in plan.movements() {
-            let index = movement.id.index();
-
-            trajectories[index].retarget_cents(movement.cents(), samples)?;
+            let i = movement.id.index();
+            destinations[i] = Some(Self::register_target(
+                movement.target,
+                trajectories[i].current_hz(),
+            ));
         }
-
-        for trajectory in &mut trajectories {
-            if trajectory.is_active() {
-                let destination = trajectory.target_hz();
-
-                trajectory.retarget(destination, samples)?;
+        for (trajectory, destination) in trajectories.iter_mut().zip(destinations) {
+            if let Some(hz) = destination {
+                trajectory.retarget(hz, samples)?;
             }
         }
 
@@ -183,6 +199,61 @@ mod tests {
             (actual - expected).abs() < 1e-9,
             "Expected {expected}, received {actual}"
         );
+    }
+
+    #[test]
+    fn repeated_fifths_preserve_register_and_pitch_classes() {
+        for forward in [true, false] {
+            let mut h = runtime();
+            for step in 1..=10_000 {
+                let target = if forward {
+                    h.context().fifth()
+                } else {
+                    h.context().fourth()
+                };
+                h.transition_to(target, 0).unwrap();
+                for pitch in PitchClass::ALL {
+                    let id = h.resolve(pitch);
+                    assert_eq!(id.is_some(), target.scale().contains(pitch));
+                    if let Some(id) = id {
+                        let note = 69.0 + 12.0 * (h.frequency(id) / 440.0).log2();
+                        assert_close(note, note.round());
+                        assert_eq!(note.round() as usize % 12, pitch.index());
+                        assert!(
+                            (54.0..=77.0).contains(&note.round()),
+                            "step {step}, MIDI {note}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn register_boundary_glides_and_can_be_interrupted() {
+        let mut h = runtime();
+        for _ in 0..48 {
+            h.transition_to(h.context().fifth(), 0).unwrap();
+        }
+        let id = h.resolve(PitchClass::F).unwrap();
+        let start = h.frequency(id);
+        h.transition_to(h.context().fifth(), 100).unwrap();
+        assert_eq!(h.resolve(PitchClass::Fs), Some(id));
+        assert_eq!(start, h.frequency(id));
+        assert_close(h.target_frequency(id), HarmonicRuntime::midi_to_hz(66));
+        for _ in 0..25 {
+            h.advance();
+        }
+        let current = h.frequency(id);
+        assert!(current < start);
+        h.transition_to(h.context().fourth(), 75).unwrap();
+        assert_eq!(h.frequency(id), current);
+        for _ in 0..74 {
+            h.advance();
+        }
+        assert!(h.is_moving(id));
+        h.advance();
+        assert_close(h.frequency(id), start);
     }
 
     #[test]

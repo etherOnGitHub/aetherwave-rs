@@ -1,5 +1,6 @@
 use crate::drone::Drone;
 use crate::texture::Texture;
+use aetherwave_dsp::OnePole;
 use aetherwave_harmony::{
     context::HarmonicContext,
     mode::Mode,
@@ -14,15 +15,13 @@ pub struct AudioProcessor {
     drone: Drone,
     texture: Texture,
     sample_rate: f32,
-    inverse_sample_rate: f64,
     sample_position: u64,
 
     left: [f32; MAX_FRAMES],
     right: [f32; MAX_FRAMES],
 
-    gain: f32,
+    gain: OnePole,
     target_gain: f32,
-    smoothing: f32,
 }
 
 impl AudioProcessor {
@@ -41,13 +40,11 @@ impl AudioProcessor {
             drone,
             texture: Texture::new(sample_rate),
             sample_rate,
-            inverse_sample_rate: 1.0 / f64::from(sample_rate),
             sample_position: 0,
             left: [0.0; MAX_FRAMES],
             right: [0.0; MAX_FRAMES],
-            gain: 0.0,
+            gain: OnePole::new(sample_rate, 0.03),
             target_gain: 0.0,
-            smoothing: 1.0 - (-1.0 / (sample_rate * 0.03)).exp(),
         }
     }
 
@@ -111,20 +108,17 @@ impl AudioProcessor {
         }
 
         for i in 0..frames {
-            let time = (self.sample_position as f64 * self.inverse_sample_rate) as f32;
-
-            self.gain += (self.target_gain - self.gain) * self.smoothing;
-
-            let [left, right] = self.drone.next_sample(&self.harmony, time);
+            let gain = self.gain.update(self.target_gain);
+            let [left, right] = self.drone.render(&self.harmony);
 
             let [texture_l, texture_r] = self.texture.next_sample();
 
-            self.left[i] = left * texture_l * self.gain;
-            self.right[i] = right * texture_r * self.gain;
+            self.left[i] = left * texture_l * gain;
+            self.right[i] = right * texture_r * gain;
 
             self.harmony.advance();
 
-            self.sample_position += 1;
+            self.sample_position = self.sample_position.wrapping_add(1);
         }
 
         true
@@ -136,6 +130,32 @@ mod tests {
     use super::*;
 
     const SAMPLE_RATE: f32 = 48_000.0;
+
+    #[test]
+    fn interrupted_render_is_independent_of_block_boundaries() {
+        fn render(block: usize) -> Vec<[f32; 2]> {
+            let mut p = AudioProcessor::new(SAMPLE_RATE);
+            p.set_gain(0.1);
+            let mut output = Vec::new();
+            for (forward, frames) in [(true, 255), (false, 1027)] {
+                if forward {
+                    p.next_fifth(0.01).unwrap();
+                } else {
+                    p.previous_fifth(0.01).unwrap();
+                }
+                for offset in (0..frames).step_by(block) {
+                    let n = block.min(frames - offset);
+                    assert!(p.process(n));
+                    output.extend((0..n).map(|i| [p.left[i], p.right[i]]));
+                }
+            }
+            output
+        }
+        let single = render(1);
+        for block in [63, 128, 257, 2048] {
+            assert_eq!(single, render(block));
+        }
+    }
 
     #[test]
     fn drone_output_is_finite_and_bounded() {

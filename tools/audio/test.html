@@ -1,0 +1,101 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Aetherwave DSP verification</title>
+<h1>Audio verification · 48 kHz</h1>
+<button id="live" disabled>Play a one-second live test</button>
+<pre id="results">Main-thread WASM · 128 frames · microseconds
+case / mean / median / p95 / p99 / max
+</pre>
+<script type="module">
+const log = message => document.querySelector("#results").textContent += message + "\n";
+const live = document.querySelector("#live");
+const check = (ok, message) => { if (!ok) throw Error(message); };
+
+function benchmark(module, scenario) {
+    const { exports: audio } = new WebAssembly.Instance(module);
+    const handle = audio.audio_create(48000);
+    check(handle, "create");
+    try {
+        audio.audio_set_gain(handle, 0.1);
+        if (scenario === "glide") check(!audio.audio_next_fifth(handle, 60), "glide");
+        const times = [];
+        for (let i = -500; i < 3000; i++) {
+            const start = performance.now();
+            if (scenario === "interrupt") {
+                const command = i % 2 ? audio.audio_previous_fifth : audio.audio_next_fifth;
+                check(!command(handle, 1), "interrupt");
+            }
+            check(audio.audio_process(handle, 128), "render");
+            if (i >= 0) times.push(Math.round((performance.now() - start) * 1000));
+        }
+        times.sort((a,b) => a-b);
+        const mean = times.reduce((a,b) => a+b, 0) / times.length;
+        log([scenario, mean.toFixed(2), ...[1499,2849,2969,2999].map(i => times[i])].join(" / "));
+    } finally {
+        audio.audio_destroy(handle);
+    }
+}
+
+async function connect(context, module) {
+    await context.audioWorklet.addModule("/audio/spectral-worklet.js");
+    const node = new AudioWorkletNode(context, "aetherwave-spectral", {
+        numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+        processorOptions: { module },
+    });
+    const pending = new Set([1, 2]);
+    await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(Error("Worklet commands timed out")), 5000);
+        node.port.onmessage = ({ data }) => {
+            log(JSON.stringify(data));
+            if (data.type !== "command-result") return;
+            if (data.status !== 0) reject(Error("Rejected " + data.command));
+            pending.delete(data.requestId);
+            if (!pending.size) {
+                clearTimeout(timeout);
+                resolve();
+            }
+        };
+        node.onprocessorerror = () => reject(Error("Processor error"));
+        node.port.postMessage({ type: "gain", value: 0.1, requestId: 1 });
+        node.port.postMessage({ type: "next-fifth", seconds: 2, requestId: 2 });
+    });
+    node.onprocessorerror = () => log("Processor error");
+    return node;
+}
+
+async function playback(module) {
+    const context = new AudioContext({ sampleRate: 48000 });
+    try {
+        await context.resume();
+        const node = await connect(context, module);
+        const analyser = context.createAnalyser();
+        node.connect(analyser).connect(context.destination);
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        const data = new Float32Array(analyser.fftSize);
+        analyser.getFloatTimeDomainData(data);
+        const peak = Math.max(...data.map(Math.abs));
+        check(peak > 0 && peak < 1, "invalid live audio");
+        log("Live " + context.state + ", peak " + peak);
+        node.port.postMessage({ type: "destroy", requestId: 3 });
+        await new Promise(resolve => setTimeout(resolve, 100));
+    } finally {
+        await context.close();
+    }
+}
+
+try {
+    const module = await WebAssembly.compileStreaming(fetch("/audio/pkg/aetherwave_audio_bg.wasm"));
+    for (const scenario of ["stationary","glide","interrupt"]) benchmark(module, scenario);
+    live.onclick = () => playback(module).catch(log);
+    live.disabled = false;
+    const context = new OfflineAudioContext(2, 192000, 48000);
+    const node = await connect(context, module);
+    node.connect(context.destination);
+    const start = performance.now();
+    const output = await context.startRendering();
+    const elapsed = performance.now() - start;
+    const peaks = [0,1].map(i => output.getChannelData(i).reduce((p,x) => Math.max(p,Math.abs(x)),0));
+    check(peaks.every(p => p > 0 && p < 1), "invalid stereo signal " + peaks);
+    log("Offline 4s in " + elapsed.toFixed(2) + " ms, peaks " + peaks);
+} catch (error) { log(error); }
+</script>

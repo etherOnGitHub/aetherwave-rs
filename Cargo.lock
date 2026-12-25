@@ -6,6 +6,7 @@ version = 4
 name = "aetherwave-audio"
 version = "0.1.0"
 dependencies = [
+ "aetherwave-dsp",
  "aetherwave-harmony",
  "aetherwave-waves",
 ]
@@ -16,6 +17,10 @@ version = "0.1.0"
 dependencies = [
  "sqlx",
 ]
+
+[[package]]
+name = "aetherwave-dsp"
+version = "0.1.0"
 
 [[package]]
 name = "aetherwave-frontend"

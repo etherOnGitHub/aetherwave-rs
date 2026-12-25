@@ -3,7 +3,11 @@ use aetherwave_harmony::{
     runtime::HarmonicRuntime,
 };
 
-use crate::unison::UnisonVoice;
+use crate::{
+    VoicePool,
+    unison::UnisonVoice,
+    voice::{Drift, at_time, drift},
+};
 
 const OCTAVE_RATIO: f32 = 0.5;
 
@@ -16,6 +20,23 @@ pub struct DroneVoice {
 }
 
 impl DroneVoice {
+    /// Join either a settled lane or an in-flight glide at its audible pitch.
+    pub fn follow(
+        harmony: &HarmonicRuntime,
+        pitch_id: PitchId,
+        sample_rate: f32,
+        octave_ratio: f32,
+        gain: f32,
+    ) -> Self {
+        Self::new(
+            pitch_id,
+            harmony.frequency(pitch_id) as f32,
+            sample_rate,
+            octave_ratio,
+            gain,
+        )
+    }
+
     pub fn new(
         pitch_id: PitchId,
         frequency: f32,
@@ -45,15 +66,21 @@ impl DroneVoice {
 
     #[inline]
     pub fn next_sample(&mut self, harmony: &HarmonicRuntime, time: f32) -> [f32; 2] {
+        self.render(harmony, &at_time(time))
+    }
+
+    #[inline]
+    fn render(&mut self, harmony: &HarmonicRuntime, motion: &Drift) -> [f32; 2] {
         self.synchronise(harmony);
-        let [left, right] = self.voice.next_sample(time);
+        let [left, right] = self.voice.render(motion);
 
         [left * self.gain, right * self.gain]
     }
 }
 
 pub struct Drone {
-    voices: [DroneVoice; LANE_COUNT],
+    voices: VoicePool<DroneVoice, LANE_COUNT>,
+    motion: Drift,
 }
 
 impl Drone {
@@ -77,35 +104,70 @@ impl Drone {
             }
         }
 
-        let voices = std::array::from_fn(|i| {
+        let mut voices = VoicePool::default();
+        for i in 0..LANE_COUNT {
             let pitch_id = harmony
                 .resolve(degrees[i])
                 .expect("Scale degree must have a pitch lane");
 
-            let frequency = harmony.frequency(pitch_id) as f32;
-
-            DroneVoice::new(
+            let voice = DroneVoice::follow(
+                harmony,
                 pitch_id,
-                frequency,
                 sample_rate,
                 OCTAVE_RATIO,
                 WEIGHTS[i] / total_weight,
-            )
-        });
-
-        Self { voices }
+            );
+            // The processor's master fade handles the initial attack.
+            voices.start(voice, 0).expect("one slot per lane");
+        }
+        Self {
+            voices,
+            motion: drift(sample_rate),
+        }
     }
+
     #[inline]
     pub fn next_sample(&mut self, harmony: &HarmonicRuntime, time: f32) -> [f32; 2] {
-        let mut left = 0.0;
-        let mut right = 0.0;
+        let motion = at_time(time);
+        self.voices.mix(|v| v.render(harmony, &motion))
+    }
 
-        for voice in &mut self.voices {
-            let [voice_l, voice_r] = voice.next_sample(harmony, time);
-
-            left += voice_l;
-            right += voice_r;
+    /// Advance the shared spectral motion exactly once per stereo frame.
+    #[inline]
+    pub fn render(&mut self, harmony: &HarmonicRuntime) -> [f32; 2] {
+        let frame = self.voices.mix(|voice| voice.render(harmony, &self.motion));
+        for m in &mut self.motion {
+            m.advance();
         }
-        [left, right]
+        frame
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aetherwave_harmony::{context::HarmonicContext, mode::Mode, pitch::PitchClass};
+
+    #[test]
+    fn joins_an_interrupted_glide_and_tracks_the_final_sample() {
+        let c = HarmonicContext::new(PitchClass::C, Mode::Ionian);
+        let mut h = HarmonicRuntime::new(c).unwrap();
+        h.transition_to(c.fifth(), 100).unwrap();
+        for _ in 0..50 {
+            h.advance();
+        }
+        let moving = h.resolve(PitchClass::Fs).unwrap();
+        let stable = h.resolve(PitchClass::G).unwrap();
+        assert!(!h.is_moving(stable));
+        let mut v = DroneVoice::follow(&h, moving, 48000., 0.5, 1.);
+        assert_eq!(v.last_frequency, h.frequency(moving) as f32 * 0.5);
+        h.transition_to(c, 100).unwrap();
+        let motion = drift(48000.);
+        for _ in 0..=100 {
+            v.render(&h, &motion);
+            assert_eq!(v.last_frequency, h.frequency(moving) as f32 * 0.5);
+            h.advance();
+        }
+        assert!(!h.is_moving(moving));
     }
 }

@@ -1,4 +1,5 @@
 /target/
+/assets/audio/pkg/
 .env
 .env.*
 !.env.example

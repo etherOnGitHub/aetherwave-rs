@@ -1,4 +1,4 @@
-use crate::voice::SpectralVoice;
+use crate::voice::{Drift, SpectralVoice, at_time, drift, midi_frequency};
 use std::f32::consts::FRAC_PI_4;
 
 const VOICE_COUNT: usize = 5;
@@ -9,11 +9,11 @@ const PAN: [f32; VOICE_COUNT] = [-0.85, -0.4, 0.0, 0.4, 0.85];
 
 const PHASE: [f32; VOICE_COUNT] = [0.13, 0.37, 0.0, 0.61, 0.83];
 
-// NEW: Constant mix normalisation.
 const NORMALISATION: f32 = 1.0 / VOICE_COUNT as f32;
 
 pub struct UnisonVoice {
     voices: [SpectralVoice; VOICE_COUNT],
+    sample_rate: f32,
 
     left_gains: [f32; VOICE_COUNT],
     right_gains: [f32; VOICE_COUNT],
@@ -21,19 +21,16 @@ pub struct UnisonVoice {
 
 impl UnisonVoice {
     pub fn new(note: u8, sample_rate: f32) -> Self {
-        // CHANGED: Calculate MIDI frequency once for all voices.
-        let frequency = 440.0 * 2.0_f32.powf((note as f32 - 69.0) / 12.0);
+        let frequency = midi_frequency(note);
 
         Self::from_frequency(frequency, sample_rate)
     }
 
-    /// NEW: Construct a unison voice directly from Hz.
     pub fn from_frequency(frequency: f32, sample_rate: f32) -> Self {
         let voices = std::array::from_fn(|i| {
             SpectralVoice::from_frequency(frequency, sample_rate, DETUNE[i], PHASE[i])
         });
 
-        // CHANGED: Calculate sine and cosine together.
         // Normalisation is incorporated into the gains.
         let gains: [(f32, f32); VOICE_COUNT] = std::array::from_fn(|i| {
             let angle = (PAN[i] + 1.0) * FRAC_PI_4;
@@ -49,32 +46,37 @@ impl UnisonVoice {
 
         Self {
             voices,
+            sample_rate,
             left_gains,
             right_gains,
         }
     }
 
-    /// NEW: Retune every spectral voice from one fundamental.
     #[inline]
     pub fn set_frequency(&mut self, frequency: f32) {
+        let motion = drift(self.sample_rate);
         for voice in &mut self.voices {
-            voice.set_frequency(frequency);
+            voice.retune(frequency, &motion);
         }
     }
 
     #[inline]
     pub fn next_sample(&mut self, time: f32) -> [f32; 2] {
+        self.render(&at_time(time))
+    }
+
+    #[inline]
+    pub(crate) fn render(&mut self, motion: &Drift) -> [f32; 2] {
         let mut left = 0.0;
         let mut right = 0.0;
 
         for i in 0..VOICE_COUNT {
-            let sample = self.voices[i].next_sample(time);
+            let sample = self.voices[i].render(motion);
 
             left += sample * self.left_gains[i];
             right += sample * self.right_gains[i];
         }
 
-        // CHANGED: Normalisation is already in the gains.
         [left, right]
     }
 }
@@ -83,7 +85,6 @@ impl UnisonVoice {
 mod tests {
     use super::*;
 
-    // NEW: All voices retain their individual phase.
     #[test]
     fn retuning_preserves_all_voice_phases() {
         let mut voice = UnisonVoice::new(48, 48_000.0);
@@ -101,7 +102,6 @@ mod tests {
         }
     }
 
-    // NEW: All detuning relationships survive retuning.
     #[test]
     fn retuning_preserves_unison_detuning() {
         let mut voice = UnisonVoice::new(48, 48_000.0);
@@ -117,7 +117,6 @@ mod tests {
         }
     }
 
-    // NEW: Verify stereo output during dynamic retuning.
     #[test]
     fn retuned_stereo_output_is_finite_and_bounded() {
         let mut voice = UnisonVoice::new(48, 48_000.0);

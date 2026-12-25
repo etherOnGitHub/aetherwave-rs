@@ -2,7 +2,7 @@
 
 A Rust-native personal website exploring server-rendered Leptos, WebAssembly, and procedural GPU graphics. Visual language: editorial black/white, asymmetric electric-blue and analogue-red bands.
 
-> **Status:** Sprint 01 foundation scaffold. SSR, PostgreSQL migration and initial CSS are implemented in source. WebAssembly hydration, wgpu canvas wiring, database-backed content rendering, and authentication/CMS are **not yet connected**. Build checks have not yet been confirmed passing.
+The site combines Leptos server rendering and hydration with a GPU renderer and an opt-in stereo instrument. [Sprint 02R](docs/dsp.md) covers the DSP architecture, register policy, measurements and browser checks.
 
 ## Local development (PowerShell)
 
@@ -17,8 +17,11 @@ docker compose up -d postgres
 # Load the database URL for this PowerShell session.
 $env:DATABASE_URL = "postgres://aetherwave:local_only_change_me@127.0.0.1:5432/aetherwave"
 $env:RUST_LOG = "info"
+./tools/audio/build.ps1
 cargo run -p aetherwave-server
 ```
+
+The server command supplies SSR. Build the hydration bundle separately with cargo-leptos for interactive controls. The audio smoke test below works independently of the site and PostgreSQL.
 
 Visit http://127.0.0.1:3000 and http://127.0.0.1:3000/health.
 
@@ -29,16 +32,31 @@ The example password is for **local development only**. Configure unique credent
 ```powershell
 cargo check --workspace
 cargo test --workspace
-cargo fmt --all
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+## Audio development
+
+From the workspace root with stable Rust, the WASM target and Node.js installed:
+
+```powershell
+./tools/audio/build.ps1
+node tools/audio/verify.mjs
+node tools/audio/serve.mjs
+```
+
+Open http://127.0.0.1:49217/ for the browser benchmark and optional one-second playback. The server stops after five minutes. Rebuild after changing audio, DSP or harmony. Generated binaries stay out of Git.
 
 ## Source layout
 
-- `crates/server`: Axum server and Leptos server-side rendering
-- `crates/frontend`: Semantic Leptos component tree, hydration entry prepared
-- `crates/database`: SQLx PostgreSQL pool and migrations
-- `crates/renderer`: Deferred GPU boundary, shader placeholder
-- `styles`: Responsive, system-theme-aware visual design
-- `docs/architecture.md`: Architecture and outstanding engineering work
+- `crates/server` serves HTML, CSS and browser assets.
+- `crates/frontend` owns Leptos components and browser audio lifecycle.
+- `crates/harmony` owns pitch identities, scale changes and glides.
+- `crates/dsp` supplies phase, spectra, waveform tables and control primitives.
+- `crates/audio` owns instruments, rendering and the WASM ABI.
+- `assets/audio/spectral-worklet.js` bridges Web Audio and Rust.
+- `crates/renderer` and `crates/waves` contain rendering and procedural waveform code.
+- `crates/database` contains database access and migrations.
 
-No hand-authored application JavaScript. The eventual WASM build will require generated browser bindings. The initial HTML is deliberately meaningful without WebAssembly or graphics.
+See [architecture](docs/architecture.md) for runtime boundaries.
