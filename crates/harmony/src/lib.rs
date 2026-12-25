@@ -2,6 +2,8 @@ pub mod assignment;
 pub mod context;
 pub mod mode;
 pub mod pitch;
+pub mod plan;
+pub mod registry;
 pub mod scale;
 pub mod transition;
 
