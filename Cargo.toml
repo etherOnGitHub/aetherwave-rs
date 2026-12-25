@@ -5,7 +5,9 @@ members = [
     "crates/server",
     "crates/frontend",
     "crates/database",
-    "crates/renderer",
+    "crates/renderer", 
+    "crates/waves", 
+    "crates/audio",
 ]
 
 default-members = ["crates/server"]
@@ -37,6 +39,18 @@ web-sys = { version = "0.3", features = [
     "console",
     "Performance",
     "MediaQueryList",
+
+    "AudioContext",
+    "BaseAudioContext",
+    "AudioWorklet",
+    "Worklet",
+    "AudioWorkletNode",
+    "AudioWorkletNodeOptions",
+    "AudioNode",
+    "AudioDestinationNode",
+    "MessagePort",
+
+    "Response",
 ] }
 
 bytemuck = { version = "1", features = ["derive"] }
@@ -71,12 +85,13 @@ tower-http = { version = "0.6", features = ["fs"] }
 [profile.release]
 lto = "thin"
 codegen-units = 1
-strip = "symbols"
+strip = "none"
 
 [profile.wasm-release]
 inherits = "release"
 opt-level = "z"
-lto = true
+lto = "fat"
+strip = "none"   
 
 [[workspace.metadata.leptos]]
 name = "aetherwave"

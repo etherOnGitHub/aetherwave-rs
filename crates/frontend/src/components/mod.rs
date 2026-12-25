@@ -1,4 +1,5 @@
 mod about;
+mod audio_control;
 mod contact;
 mod footer;
 mod gpu_canvas;
@@ -8,6 +9,7 @@ mod projects;
 mod spectrum;
 
 pub use about::About;
+pub use audio_control::AudioControl;
 pub use contact::Contact;
 pub use footer::Footer;
 pub use gpu_canvas::GpuCanvas;

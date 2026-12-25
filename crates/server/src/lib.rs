@@ -26,4 +26,5 @@ pub fn create_app(options: LeptosOptions) -> Router {
         .route("/health", get(routes::health))
         .route("/styles.css", get(routes::styles))
         .nest_service("/pkg", ServeDir::new(package_directory))
+        .nest_service("/audio", ServeDir::new("assets/audio"))
 }

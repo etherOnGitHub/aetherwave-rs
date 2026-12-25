@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "aetherwave-audio"
+version = "0.1.0"
+dependencies = [
+ "aetherwave-waves",
+]
+
+[[package]]
 name = "aetherwave-database"
 version = "0.1.0"
 dependencies = [
@@ -14,6 +21,7 @@ name = "aetherwave-frontend"
 version = "0.1.0"
 dependencies = [
  "aetherwave-renderer",
+ "js-sys",
  "leptos",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -48,6 +56,10 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
 ]
+
+[[package]]
+name = "aetherwave-waves"
+version = "0.1.0"
 
 [[package]]
 name = "aho-corasick"

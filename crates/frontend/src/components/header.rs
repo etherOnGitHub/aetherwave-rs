@@ -1,3 +1,4 @@
+use super::AudioControl;
 use leptos::prelude::*;
 
 #[component]
@@ -18,7 +19,7 @@ pub fn Header() -> impl IntoView {
                 <a href="#about">"ABOUT"</a>
                 <a href="#contact">"CONTACT"</a>
             </nav>
-
+            <AudioControl/>
         </header>
     }
 }

@@ -116,6 +116,37 @@ nav a:hover,
   color: var(--blue-4);
 }
 
+.audio-control {
+  appearance: none;
+  background: transparent;
+  border: 1px solid currentColor;
+  color: inherit;
+
+  font: inherit;
+  font-size: 0.7rem;
+  letter-spacing: 0.12em;
+
+  padding: 0.65rem 1rem;
+  cursor: pointer;
+
+  transition: color 150ms ease,
+    border-color 150ms ease;
+}
+
+.audio-control[aria-pressed="true"] {
+  color: #479eff;
+}
+
+.audio-control:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.audio-control:focus-visible {
+  outline: 2px solid #479eff;
+  outline-offset: 4px;
+}
+
 .eyebrow,
 .hero-subtitle {
   color: var(--muted);
@@ -284,16 +315,14 @@ h2 {
       transparent 100%);
 }
 
-/* Lightweight fallback requiring no GPU. */
 .gpu-fallback {
   position: absolute;
   inset: 0;
+  background: transparent;
+}
 
-  background:
-    radial-gradient(ellipse at 80% 60%,
-      #193db5 0%,
-      transparent 60%),
-    var(--background);
+.gpu-viewport:has(.gpu-canvas.gpu-ready) .gpu-fallback {
+  display: none;
 }
 
 /* Browser GPU rendering surface. */

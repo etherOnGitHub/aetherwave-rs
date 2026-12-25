@@ -1,3 +1,4 @@
+use crate::resolution::RenderResolution;
 use web_sys::HtmlCanvasElement;
 
 pub struct GpuContext {
@@ -5,6 +6,9 @@ pub struct GpuContext {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub config: wgpu::SurfaceConfiguration,
+    canvas: HtmlCanvasElement,
+    resolution: RenderResolution,
+    render_scale: f64,
 }
 
 impl GpuContext {
@@ -59,10 +63,21 @@ impl GpuContext {
         canvas.set_width(width);
         canvas.set_height(height);
 
-        let config = surface
-            .get_default_config(&adapter, width, height)
+        let render_scale = 1.0;
+
+        let resolution = RenderResolution::from_canvas(
+            &canvas,
+            render_scale,
+            device.limits().max_texture_dimension_2d,
+        );
+
+        resolution.apply(&canvas);
+
+        let mut config = surface
+            .get_default_config(&adapter, resolution.width, resolution.height)
             .ok_or("No compatible surface configuration")?;
 
+        config.alpha_mode = wgpu::CompositeAlphaMode::PreMultiplied;
         surface.configure(&device, &config);
 
         Ok(Self {
@@ -70,6 +85,33 @@ impl GpuContext {
             device,
             queue,
             config,
+            canvas,
+            resolution,
+            render_scale,
         })
+    }
+    pub fn resize(&mut self) -> bool {
+        let resolution = RenderResolution::from_canvas(
+            &self.canvas,
+            self.render_scale,
+            self.device.limits().max_texture_dimension_2d,
+        );
+
+        if resolution == self.resolution {
+            return false;
+        }
+
+        resolution.apply(&self.canvas);
+
+        self.config.width = resolution.width;
+        self.config.height = resolution.height;
+
+        self.resolution = resolution;
+
+        true
+    }
+
+    pub fn aspect_ratio(&self) -> f32 {
+        self.resolution.aspect_ratio()
     }
 }

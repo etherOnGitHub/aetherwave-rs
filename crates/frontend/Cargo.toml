@@ -16,12 +16,14 @@ hydrate = [
     "dep:wasm-bindgen-futures",
     "dep:web-sys",
     "dep:aetherwave-renderer",
+    "dep:js-sys",
 ]
 
 [dependencies]
 leptos.workspace = true
 
 wasm-bindgen = { workspace = true, optional = true }
+js-sys = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 aetherwave-renderer = { path = "../renderer", optional = true }

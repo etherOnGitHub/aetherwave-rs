@@ -122,6 +122,9 @@ impl Renderer {
     }
 
     pub fn update(&mut self, elapsed_seconds: f32) {
+        if self.context.resize() {
+            self.uniforms.aspect_ratio = self.context.aspect_ratio();
+        }
         self.uniforms.time = elapsed_seconds;
         self.context.queue.write_buffer(
             &self.uniform_buffer,
