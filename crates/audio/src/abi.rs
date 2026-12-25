@@ -1,5 +1,45 @@
 use crate::processor::AudioProcessor;
+
+use aetherwave_harmony::{context::HarmonicContext, mode::Mode, pitch::PitchClass};
+
 use std::ptr;
+
+const STATUS_OK: u32 = 0;
+const STATUS_NULL_PROCESSOR: u32 = 1;
+const STATUS_INVALID_PITCH: u32 = 2;
+const STATUS_INVALID_MODE: u32 = 3;
+const STATUS_INVALID_DURATION: u32 = 4;
+const STATUS_TRANSITION_FAILED: u32 = 5;
+
+const MAX_TRANSITION_SECONDS: f32 = 60.0;
+
+#[inline]
+fn decode_pitch(value: u32) -> Option<PitchClass> {
+    if value < 12 {
+        Some(PitchClass::from_index(value as u8))
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn decode_mode(value: u32) -> Option<Mode> {
+    match value {
+        0 => Some(Mode::Ionian),
+        2 => Some(Mode::Dorian),
+        4 => Some(Mode::Phrygian),
+        5 => Some(Mode::Lydian),
+        7 => Some(Mode::Mixolydian),
+        9 => Some(Mode::Aeolian),
+        11 => Some(Mode::Locrian),
+        _ => None,
+    }
+}
+
+#[inline]
+fn valid_duration(seconds: f32) -> bool {
+    (0.0..=MAX_TRANSITION_SECONDS).contains(&seconds)
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn audio_create(sample_rate: f32) -> *mut AudioProcessor {
@@ -47,4 +87,275 @@ pub unsafe extern "C" fn audio_output_ptr(
     };
 
     processor.output_ptr(channel)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn audio_set_context(
+    processor: *mut AudioProcessor,
+    root: u32,
+    mode: u32,
+    seconds: f32,
+) -> u32 {
+    let Some(processor) = (unsafe { processor.as_mut() }) else {
+        return STATUS_NULL_PROCESSOR;
+    };
+
+    let Some(root) = decode_pitch(root) else {
+        return STATUS_INVALID_PITCH;
+    };
+
+    let Some(mode) = decode_mode(mode) else {
+        return STATUS_INVALID_MODE;
+    };
+
+    if !valid_duration(seconds) {
+        return STATUS_INVALID_DURATION;
+    }
+
+    let target = HarmonicContext::new(root, mode);
+
+    match processor.transition_seconds(target, seconds) {
+        Ok(()) => STATUS_OK,
+        Err(_) => STATUS_TRANSITION_FAILED,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn audio_next_fifth(processor: *mut AudioProcessor, seconds: f32) -> u32 {
+    let Some(processor) = (unsafe { processor.as_mut() }) else {
+        return STATUS_NULL_PROCESSOR;
+    };
+
+    if !valid_duration(seconds) {
+        return STATUS_INVALID_DURATION;
+    }
+
+    match processor.next_fifth(seconds) {
+        Ok(()) => STATUS_OK,
+        Err(_) => STATUS_TRANSITION_FAILED,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn audio_previous_fifth(processor: *mut AudioProcessor, seconds: f32) -> u32 {
+    let Some(processor) = (unsafe { processor.as_mut() }) else {
+        return STATUS_NULL_PROCESSOR;
+    };
+
+    if !valid_duration(seconds) {
+        return STATUS_INVALID_DURATION;
+    }
+
+    match processor.previous_fifth(seconds) {
+        Ok(()) => STATUS_OK,
+        Err(_) => STATUS_TRANSITION_FAILED,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn audio_set_mode(
+    processor: *mut AudioProcessor,
+    mode: u32,
+    seconds: f32,
+) -> u32 {
+    let Some(processor) = (unsafe { processor.as_mut() }) else {
+        return STATUS_NULL_PROCESSOR;
+    };
+
+    let Some(mode) = decode_mode(mode) else {
+        return STATUS_INVALID_MODE;
+    };
+
+    if !valid_duration(seconds) {
+        return STATUS_INVALID_DURATION;
+    }
+
+    match processor.set_mode(mode, seconds) {
+        Ok(()) => STATUS_OK,
+        Err(_) => STATUS_TRANSITION_FAILED,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE_RATE: f32 = 48_000.0;
+
+    // Automatically release the processor even if a test panics.
+    struct TestProcessor(*mut AudioProcessor);
+
+    impl TestProcessor {
+        fn new() -> Self {
+            let processor = audio_create(SAMPLE_RATE);
+
+            assert!(!processor.is_null());
+
+            Self(processor)
+        }
+    }
+
+    impl Drop for TestProcessor {
+        fn drop(&mut self) {
+            unsafe {
+                audio_destroy(self.0);
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_sample_rates_are_rejected() {
+        for sample_rate in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert!(audio_create(sample_rate).is_null());
+        }
+    }
+
+    #[test]
+    fn pitch_decoding_validates_domain() {
+        for value in 0..12 {
+            assert!(decode_pitch(value).is_some());
+        }
+
+        assert!(decode_pitch(12).is_none());
+        assert!(decode_pitch(u32::MAX).is_none());
+    }
+
+    #[test]
+    fn mode_decoding_validates_discriminants() {
+        for value in [0, 2, 4, 5, 7, 9, 11] {
+            assert!(decode_mode(value).is_some());
+        }
+
+        for value in [1, 3, 6, 8, 10, 12, u32::MAX] {
+            assert!(decode_mode(value).is_none());
+        }
+    }
+
+    #[test]
+    fn duration_validation_rejects_invalid_values() {
+        assert!(valid_duration(0.0));
+        assert!(valid_duration(4.0));
+        assert!(valid_duration(MAX_TRANSITION_SECONDS));
+
+        for seconds in [-1.0, f32::NAN, f32::INFINITY, MAX_TRANSITION_SECONDS + 1.0] {
+            assert!(!valid_duration(seconds));
+        }
+    }
+
+    #[test]
+    fn null_processor_is_rejected() {
+        let status = unsafe { audio_set_context(ptr::null_mut(), 0, 0, 4.0) };
+
+        assert_eq!(status, STATUS_NULL_PROCESSOR);
+    }
+
+    #[test]
+    fn valid_context_command_updates_harmony() {
+        let processor = TestProcessor::new();
+
+        let status = unsafe { audio_set_context(processor.0, 2, 0, 4.0) };
+
+        assert_eq!(status, STATUS_OK);
+
+        let context = unsafe { (*processor.0).harmony().context() };
+
+        assert_eq!(context, HarmonicContext::new(PitchClass::D, Mode::Ionian,));
+    }
+
+    #[test]
+    fn invalid_commands_do_not_mutate_context() {
+        let processor = TestProcessor::new();
+
+        let before = unsafe { (*processor.0).harmony().context() };
+
+        unsafe {
+            assert_eq!(
+                audio_set_context(processor.0, 12, 0, 4.0),
+                STATUS_INVALID_PITCH,
+            );
+
+            assert_eq!(
+                audio_set_context(processor.0, 2, 1, 4.0),
+                STATUS_INVALID_MODE,
+            );
+
+            assert_eq!(
+                audio_set_context(processor.0, 2, 0, -1.0),
+                STATUS_INVALID_DURATION,
+            );
+        }
+
+        let after = unsafe { (*processor.0).harmony().context() };
+
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn fifth_navigation_uses_authoritative_context() {
+        let processor = TestProcessor::new();
+
+        unsafe {
+            assert_eq!(audio_next_fifth(processor.0, 4.0), STATUS_OK,);
+
+            assert_eq!(audio_next_fifth(processor.0, 4.0), STATUS_OK,);
+
+            // C -> G -> D, even before either glide settles.
+            assert_eq!((*processor.0).harmony().context().root, PitchClass::D,);
+
+            assert_eq!(audio_previous_fifth(processor.0, 4.0), STATUS_OK,);
+
+            assert_eq!((*processor.0).harmony().context().root, PitchClass::G,);
+        }
+    }
+
+    #[test]
+    fn mode_command_preserves_root() {
+        let processor = TestProcessor::new();
+
+        unsafe {
+            assert_eq!(audio_set_mode(processor.0, 2, 4.0), STATUS_OK,);
+
+            assert_eq!(
+                (*processor.0).harmony().context(),
+                HarmonicContext::new(PitchClass::C, Mode::Dorian,),
+            );
+        }
+    }
+
+    #[test]
+    fn transition_advances_through_abi_processing() {
+        let processor = TestProcessor::new();
+
+        unsafe {
+            assert_eq!(audio_next_fifth(processor.0, 0.01), STATUS_OK,);
+
+            assert_eq!(audio_process(processor.0, 479), 1,);
+
+            assert!((*processor.0).harmony().is_transitioning());
+
+            assert_eq!(audio_process(processor.0, 1), 1,);
+
+            assert!(!(*processor.0).harmony().is_transitioning());
+        }
+    }
+
+    #[test]
+    fn output_buffers_remain_stable() {
+        let processor = TestProcessor::new();
+
+        unsafe {
+            let left = audio_output_ptr(processor.0, 0);
+            let right = audio_output_ptr(processor.0, 1);
+
+            assert!(!left.is_null());
+            assert!(!right.is_null());
+            assert_ne!(left, right);
+
+            assert_eq!(audio_process(processor.0, 128), 1);
+
+            assert_eq!(audio_output_ptr(processor.0, 0), left,);
+
+            assert_eq!(audio_output_ptr(processor.0, 1), right,);
+        }
+    }
 }

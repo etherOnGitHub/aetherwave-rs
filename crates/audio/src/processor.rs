@@ -1,12 +1,20 @@
+use crate::drone::Drone;
 use crate::texture::Texture;
-use crate::unison::UnisonVoice;
+use aetherwave_harmony::{
+    context::HarmonicContext,
+    mode::Mode,
+    pitch::PitchClass,
+    runtime::{HarmonicRuntime, RuntimeError},
+};
 
 const MAX_FRAMES: usize = 2048;
 
 pub struct AudioProcessor {
-    voice: UnisonVoice,
+    harmony: HarmonicRuntime,
+    drone: Drone,
     texture: Texture,
     sample_rate: f32,
+    inverse_sample_rate: f64,
     sample_position: u64,
 
     left: [f32; MAX_FRAMES],
@@ -19,19 +27,26 @@ pub struct AudioProcessor {
 
 impl AudioProcessor {
     pub fn new(sample_rate: f32) -> Self {
+        assert!(
+            sample_rate.is_finite() && sample_rate > 0.0,
+            "Sample rate must be positive and finite"
+        );
+
+        let context = HarmonicContext::new(PitchClass::C, Mode::Ionian);
+        let harmony =
+            HarmonicRuntime::new(context).expect("Initial harmonic context must be valid");
+        let drone = Drone::new(&harmony, sample_rate);
         Self {
-            voice: UnisonVoice::new(48, sample_rate),
+            harmony,
+            drone,
             texture: Texture::new(sample_rate),
-
             sample_rate,
+            inverse_sample_rate: 1.0 / f64::from(sample_rate),
             sample_position: 0,
-
             left: [0.0; MAX_FRAMES],
             right: [0.0; MAX_FRAMES],
-
             gain: 0.0,
             target_gain: 0.0,
-
             smoothing: 1.0 - (-1.0 / (sample_rate * 0.03)).exp(),
         }
     }
@@ -40,6 +55,46 @@ impl AudioProcessor {
         if gain.is_finite() {
             self.target_gain = gain.clamp(0.0, 0.2);
         }
+    }
+
+    pub fn transition_to(
+        &mut self,
+        target: HarmonicContext,
+        samples: u32,
+    ) -> Result<(), RuntimeError> {
+        self.harmony.transition_to(target, samples)
+    }
+
+    pub fn transition_seconds(
+        &mut self,
+        target: HarmonicContext,
+        seconds: f32,
+    ) -> Result<(), RuntimeError> {
+        let samples = (f64::from(seconds.max(0.0)) * f64::from(self.sample_rate)).round() as u32;
+
+        self.transition_to(target, samples)
+    }
+
+    pub fn next_fifth(&mut self, seconds: f32) -> Result<(), RuntimeError> {
+        let target = self.harmony.context().fifth();
+
+        self.transition_seconds(target, seconds)
+    }
+
+    pub fn previous_fifth(&mut self, seconds: f32) -> Result<(), RuntimeError> {
+        let target = self.harmony.context().fourth();
+
+        self.transition_seconds(target, seconds)
+    }
+
+    pub fn set_mode(&mut self, mode: Mode, seconds: f32) -> Result<(), RuntimeError> {
+        let target = self.harmony.context().with_mode(mode);
+
+        self.transition_seconds(target, seconds)
+    }
+
+    pub fn harmony(&self) -> &HarmonicRuntime {
+        &self.harmony
     }
 
     pub fn output_ptr(&self, channel: u32) -> *const f32 {
@@ -56,20 +111,143 @@ impl AudioProcessor {
         }
 
         for i in 0..frames {
-            let time = (self.sample_position as f64 / self.sample_rate as f64) as f32;
+            let time = (self.sample_position as f64 * self.inverse_sample_rate) as f32;
 
             self.gain += (self.target_gain - self.gain) * self.smoothing;
 
-            let [left, right] = self.voice.next_sample(time);
+            let [left, right] = self.drone.next_sample(&self.harmony, time);
 
             let [texture_l, texture_r] = self.texture.next_sample();
 
             self.left[i] = left * texture_l * self.gain;
             self.right[i] = right * texture_r * self.gain;
 
+            self.harmony.advance();
+
             self.sample_position += 1;
         }
 
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE_RATE: f32 = 48_000.0;
+
+    #[test]
+    fn drone_output_is_finite_and_bounded() {
+        let mut processor = AudioProcessor::new(SAMPLE_RATE);
+
+        processor.set_gain(0.2);
+
+        assert!(processor.process(2048));
+
+        for i in 0..2048 {
+            assert!(processor.left[i].is_finite());
+            assert!(processor.right[i].is_finite());
+
+            assert!(processor.left[i].abs() <= 1.0);
+            assert!(processor.right[i].abs() <= 1.0);
+        }
+
+        // Ensure we are actually generating audio.
+        assert!(processor.left.iter().any(|&sample| sample != 0.0));
+    }
+
+    #[test]
+    fn harmony_advances_once_per_audio_sample() {
+        let mut processor = AudioProcessor::new(SAMPLE_RATE);
+
+        let target = HarmonicContext::new(PitchClass::D, Mode::Ionian);
+
+        processor.transition_to(target, 100).unwrap();
+
+        assert!(processor.process(99));
+
+        assert!(processor.harmony().is_transitioning());
+
+        assert!(processor.process(1));
+
+        assert!(!processor.harmony().is_transitioning());
+
+        assert_eq!(processor.harmony().settled_context(), target);
+    }
+
+    #[test]
+    fn fifth_navigation_updates_context() {
+        let mut processor = AudioProcessor::new(SAMPLE_RATE);
+
+        processor.next_fifth(0.0).unwrap();
+
+        assert_eq!(
+            processor.harmony().context(),
+            HarmonicContext::new(PitchClass::G, Mode::Ionian,)
+        );
+
+        processor.previous_fifth(0.0).unwrap();
+
+        assert_eq!(
+            processor.harmony().context(),
+            HarmonicContext::new(PitchClass::C, Mode::Ionian,)
+        );
+    }
+
+    #[test]
+    fn mode_changes_preserve_tonal_centre() {
+        let mut processor = AudioProcessor::new(SAMPLE_RATE);
+
+        processor.set_mode(Mode::Dorian, 0.0).unwrap();
+
+        assert_eq!(
+            processor.harmony().context(),
+            HarmonicContext::new(PitchClass::C, Mode::Dorian,)
+        );
+    }
+
+    #[test]
+    fn audio_remains_finite_during_transition() {
+        let mut processor = AudioProcessor::new(SAMPLE_RATE);
+
+        processor.set_gain(0.2);
+
+        let target = HarmonicContext::new(PitchClass::D, Mode::Ionian);
+
+        processor.transition_to(target, 4096).unwrap();
+
+        for _ in 0..2 {
+            assert!(processor.process(2048));
+
+            for i in 0..2048 {
+                assert!(processor.left[i].is_finite());
+                assert!(processor.right[i].is_finite());
+            }
+        }
+
+        assert!(!processor.harmony().is_transitioning());
+    }
+
+    #[test]
+    fn oversized_buffer_is_rejected() {
+        let mut processor = AudioProcessor::new(SAMPLE_RATE);
+
+        assert!(!processor.process(MAX_FRAMES + 1));
+
+        assert_eq!(processor.sample_position, 0);
+    }
+
+    #[test]
+    fn seconds_convert_to_sample_duration() {
+        let mut processor = AudioProcessor::new(SAMPLE_RATE);
+
+        processor.next_fifth(0.01).unwrap();
+
+        assert!(processor.process(479));
+        assert!(processor.harmony().is_transitioning());
+
+        assert!(processor.process(1));
+        assert!(!processor.harmony().is_transitioning());
     }
 }

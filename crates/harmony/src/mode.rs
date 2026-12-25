@@ -6,7 +6,7 @@ pub enum Mode {
     #[default]
     Ionian = 0,
     Dorian = 2,
-    Phyrigian = 4,
+    Phrygian = 4,
     Lydian = 5,
     Mixolydian = 7,
     Aeolian = 9,
@@ -17,7 +17,7 @@ impl Mode {
     pub const ALL: [Self; 7] = [
         Self::Ionian,
         Self::Dorian,
-        Self::Phyrigian,
+        Self::Phrygian,
         Self::Lydian,
         Self::Mixolydian,
         Self::Aeolian,
