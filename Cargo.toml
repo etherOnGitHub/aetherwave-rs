@@ -9,7 +9,7 @@ members = [
     "crates/waves", 
     "crates/audio", 
     "crates/effects", 
-    "crates/harmony",
+    "crates/harmony", "crates/example",
 ]
 
 default-members = ["crates/server"]
