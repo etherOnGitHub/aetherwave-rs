@@ -271,4 +271,77 @@ mod tests {
             }
         }
     }
+    // NEW: Independent brute-force reference solver.
+    fn brute_force_cost(sources: &[PitchClass], targets: &mut [PitchClass], index: usize) -> u16 {
+        // Base case: every source has been assigned.
+        if index == sources.len() {
+            return 0;
+        }
+
+        let mut best = u16::MAX;
+
+        // Enumerate every remaining target permutation.
+        for candidate in index..targets.len() {
+            targets.swap(index, candidate);
+
+            // Calculate distance independently of our production
+            // signed_distance() implementation.
+            let direct = (sources[index] as u8).abs_diff(targets[index] as u8);
+
+            let distance = u16::from(direct.min(12 - direct));
+
+            // Recursively calculate the remaining assignment cost.
+            let cost = distance + brute_force_cost(sources, targets, index + 1);
+
+            best = best.min(cost);
+
+            // Restore the permutation before the next iteration.
+            targets.swap(index, candidate);
+        }
+
+        best
+    }
+
+    // NEW: Exhaustively verify the optimised assignment solver.
+    #[test]
+    fn assignment_matches_brute_force_reference() {
+        use crate::{context::HarmonicContext, mode::Mode};
+
+        for source_root in PitchClass::ALL {
+            for source_mode in Mode::ALL {
+                let source = HarmonicContext::new(source_root, source_mode);
+
+                for target_root in PitchClass::ALL {
+                    for target_mode in Mode::ALL {
+                        let target = HarmonicContext::new(target_root, target_mode);
+
+                        let transition = source.transition_to(target);
+
+                        let assignment = assign_pitches(transition).unwrap();
+
+                        // Independently extract departing pitches.
+                        let sources: Vec<PitchClass> = PitchClass::ALL
+                            .into_iter()
+                            .filter(|&pitch| transition.leaving.contains(pitch))
+                            .collect();
+
+                        // Independently extract arriving pitches.
+                        let mut targets: Vec<PitchClass> = PitchClass::ALL
+                            .into_iter()
+                            .filter(|&pitch| transition.arriving.contains(pitch))
+                            .collect();
+
+                        let expected = brute_force_cost(&sources, &mut targets, 0);
+
+                        assert_eq!(
+                            u16::from(assignment.total_cost()),
+                            expected,
+                            "Non-optimal assignment: \
+                         {source:?} -> {target:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

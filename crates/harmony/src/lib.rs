@@ -4,7 +4,9 @@ pub mod mode;
 pub mod pitch;
 pub mod plan;
 pub mod registry;
+pub mod runtime;
 pub mod scale;
+pub mod trajectory;
 pub mod transition;
 
 #[cfg(test)]
