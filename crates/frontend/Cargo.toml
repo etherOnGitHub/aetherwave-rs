@@ -17,6 +17,7 @@ hydrate = [
     "dep:web-sys",
     "dep:aetherwave-renderer",
     "dep:js-sys",
+    "dep:aetherwave-harmony",
 ]
 
 [dependencies]
@@ -25,7 +26,13 @@ leptos.workspace = true
 wasm-bindgen = { workspace = true, optional = true }
 js-sys = { workspace = true, optional = true }
 
+# CHANGED: Declare harmony as a regular optional dependency.
+aetherwave-harmony = { path = "../harmony", optional = true }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 aetherwave-renderer = { path = "../renderer", optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true }
+
+[dev-dependencies]
+aetherwave-harmony = { path = "../harmony" }
