@@ -6,9 +6,17 @@ version = 4
 name = "aetherwave-audio"
 version = "0.1.0"
 dependencies = [
+ "aetherwave-conductor",
  "aetherwave-dsp",
  "aetherwave-harmony",
  "aetherwave-waves",
+]
+
+[[package]]
+name = "aetherwave-conductor"
+version = "0.1.0"
+dependencies = [
+ "aetherwave-harmony",
 ]
 
 [[package]]

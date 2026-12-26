@@ -161,6 +161,33 @@ class SpectralWorklet extends AudioWorkletProcessor {
         }
 
         switch (data.type) {
+            case "start-conductor": {
+                if (
+                    typeof data.seed !== "bigint" ||
+                    data.seed < 0n ||
+                    data.seed > 0xFFFFFFFFFFFFFFFFn
+                ) {
+                    this.respond(data, STATUS.INVALID_MESSAGE);
+                    return;
+                }
+                const status = this.wasm.audio_start_conductor(
+                    this.processor,
+                    data.seed
+                );
+
+                this.respond(data, status);
+
+                break;
+            }
+            case "stop-conductor": {
+                const status = this.wasm.audio_stop_conductor(
+                    this.processor
+                );
+
+                this.respond(data, status);
+
+                break;
+            }
             case "telemetry": {
                 if (typeof data.enabled !== "boolean") {
                     this.respond(data, STATUS.INVALID_MESSAGE);

@@ -73,6 +73,13 @@ impl AudioSession {
             let result = self.engine.with_value(|engine| {
                 engine.as_ref().map(|audio| {
                     audio.set_telemetry(next)?;
+
+                    if next {
+                        audio.start_random_conductor()?;
+                    } else {
+                        audio.stop_conductor()?;
+                    }
+
                     audio.set_gain(if next { 0.1 } else { 0.0 })
                 })
             });
@@ -107,6 +114,11 @@ impl AudioSession {
                     );
 
                     audio.set_telemetry(true)?;
+
+                    let seed = audio.start_random_conductor()?;
+
+                    web_sys::console::log_1(&format!("aetherwave conductor seed: {seed}").into());
+
                     audio.set_gain(0.1)?;
 
                     Ok(audio)

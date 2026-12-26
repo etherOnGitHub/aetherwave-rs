@@ -1,5 +1,6 @@
 use crate::drone::Drone;
 use crate::texture::Texture;
+use aetherwave_conductor::{ClockError, Conductor};
 use aetherwave_dsp::OnePole;
 use aetherwave_harmony::{
     context::HarmonicContext,
@@ -19,6 +20,8 @@ pub struct AudioProcessor {
     texture: Texture,
     sample_rate: f32,
     sample_position: u64,
+
+    conductor: Option<Conductor>,
 
     left: [f32; MAX_FRAMES],
     right: [f32; MAX_FRAMES],
@@ -51,6 +54,9 @@ impl AudioProcessor {
             texture: Texture::new(sample_rate),
             sample_rate,
             sample_position: 0,
+
+            conductor: None,
+
             left: [0.0; MAX_FRAMES],
             right: [0.0; MAX_FRAMES],
 
@@ -73,7 +79,11 @@ impl AudioProcessor {
         target: HarmonicContext,
         samples: u32,
     ) -> Result<(), RuntimeError> {
-        self.harmony.transition_to(target, samples)
+        self.harmony.transition_to(target, samples)?;
+
+        self.stop_conductor();
+
+        Ok(())
     }
 
     pub fn transition_seconds(
@@ -130,7 +140,28 @@ impl AudioProcessor {
             return false;
         }
 
-        for i in 0..frames {
+        let mut start = 0;
+
+        while start < frames {
+            if self.conduct().is_err() {
+                self.stop_conductor();
+            }
+
+            let left = frames - start;
+            let count = self
+                .conductor
+                .as_ref()
+                .and_then(|conductor| conductor.clock().remaining_samples(self.sample_position))
+                .map_or(left, |remaining| remaining.clamp(1, left as u64) as usize);
+            self.render_span(start, start + count);
+
+            start += count;
+        }
+        true
+    }
+
+    fn render_span(&mut self, start: usize, end: usize) {
+        for i in start..end {
             let gain = self.gain.update(self.target_gain);
             let [left, right] = self.drone.render(&self.harmony);
 
@@ -143,10 +174,52 @@ impl AudioProcessor {
 
             self.sample_position = self.sample_position.wrapping_add(1);
         }
+    }
 
-        true
+    pub fn start_conductor(&mut self, seed: u64) -> Result<(), ClockError> {
+        self.conductor = Some(Conductor::new(
+            self.sample_rate,
+            self.sample_position,
+            seed,
+            self.harmony.context(),
+        )?);
+
+        Ok(())
+    }
+
+    pub fn stop_conductor(&mut self) {
+        self.conductor = None;
+    }
+
+    pub fn conductor(&self) -> Option<&Conductor> {
+        self.conductor.as_ref()
+    }
+
+    fn conduct(&mut self) -> Result<(), ClockError> {
+        let Some(conductor) = self.conductor.as_mut() else {
+            return Ok(());
+        };
+
+        let now = self.sample_position;
+
+        if let Some(decision) = conductor.poll(now, self.harmony.context())? {
+            let samples = (decision.glide_seconds * f64::from(self.sample_rate)).round() as u32;
+
+            let destination = decision.selection.candidate.context;
+
+            if self.harmony.transition_to(destination, samples).is_ok() {
+                conductor.accept(now)?;
+            } else {
+                conductor.reject(now)?;
+            }
+        }
+        Ok(())
     }
 }
+
+// Keep the conductor's sample-boundary checks separate from DSP unit tests.
+#[cfg(test)]
+mod conductor_tests;
 
 #[cfg(test)]
 mod tests {

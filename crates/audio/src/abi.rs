@@ -70,6 +70,28 @@ pub unsafe extern "C" fn audio_set_gain(processor: *mut AudioProcessor, gain: f3
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn audio_start_conductor(processor: *mut AudioProcessor, seed: u64) -> u32 {
+    let Some(processor) = (unsafe { processor.as_mut() }) else {
+        return STATUS_NULL_PROCESSOR;
+    };
+
+    match processor.start_conductor(seed) {
+        Ok(()) => STATUS_OK,
+        Err(_) => STATUS_TRANSITION_FAILED,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn audio_stop_conductor(processor: *mut AudioProcessor) -> u32 {
+    let Some(processor) = (unsafe { processor.as_mut() }) else {
+        return STATUS_NULL_PROCESSOR;
+    };
+    processor.stop_conductor();
+
+    STATUS_OK
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn audio_process(processor: *mut AudioProcessor, frames: u32) -> u32 {
     let Some(processor) = (unsafe { processor.as_mut() }) else {
         return 0;

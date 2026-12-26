@@ -6,6 +6,14 @@ import { runInNewContext } from "node:vm";
 const module = new WebAssembly.Module(readFileSync("assets/audio/pkg/aetherwave_audio_bg.wasm"));
 const source = readFileSync("assets/audio/spectral-worklet.js", "utf8");
 
+// Catch misspelled ABI exports even on command paths the timing tests never use.
+const functions = new Set(WebAssembly.Module.exports(module)
+    .filter(entry => entry.kind === "function")
+    .map(entry => entry.name));
+for (const name of new Set(source.match(/\bwasm\.(audio_\w+)/g)?.map(call => call.slice(5)))) {
+    assert(functions.has(name), `Missing worklet WASM export: ${name}`);
+}
+
 function create(sampleRate = 48000, incompatible = false) {
     let Worklet;
     const frames = [], replies = [];
@@ -44,6 +52,12 @@ function create(sampleRate = 48000, incompatible = false) {
     }
     return { frames, send, render, tick, stereo, w };
 }
+
+// Exercise the actual command dispatch with a full-width seed.
+const session = create();
+session.send("start-conductor", { seed: 0xffff_ffff_ffff_ffffn });
+session.send("stop-conductor");
+session.send("destroy");
 
 for (const rate of [44100, 48000, 96000]) {
     const a = create(rate);

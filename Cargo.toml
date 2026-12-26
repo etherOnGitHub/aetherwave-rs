@@ -11,7 +11,8 @@ members = [
     "crates/dsp",
     "crates/effects", 
     "crates/harmony", 
-    "crates/example",
+    "crates/example", 
+    "crates/conductor",
 ]
 
 default-members = ["crates/server"]
@@ -56,6 +57,7 @@ web-sys = { version = "0.3", features = [
     "MessageEvent",
 
     "Response",
+    "Crypto",
 ] }
 
 bytemuck = { version = "1", features = ["derive"] }

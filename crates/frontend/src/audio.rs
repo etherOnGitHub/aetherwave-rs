@@ -94,6 +94,32 @@ impl BrowserAudio {
         Ok(node)
     }
 
+    pub(crate) fn start_conductor(&self, seed: u64) -> Result<(), JsValue> {
+        let message = Object::new();
+
+        Self::set_message_field(&message, "type", JsValue::from_str("start-conductor"))?;
+
+        Self::set_message_field(&message, "seed", JsValue::from(seed))?;
+
+        self.port.post_message(&message)
+    }
+
+    pub(crate) fn stop_conductor(&self) -> Result<(), JsValue> {
+        let message = Object::new();
+
+        Self::set_message_field(&message, "type", JsValue::from_str("stop-conductor"))?;
+
+        self.port.post_message(&message)
+    }
+
+    pub(crate) fn start_random_conductor(&self) -> Result<u64, JsValue> {
+        let seed = Self::generate_session_seed()?;
+
+        self.start_conductor(seed)?;
+
+        Ok(seed)
+    }
+
     pub(crate) fn set_message_handlers(
         &mut self,
         mut on_command: impl FnMut(HarmonicAcknowledgement) + 'static,
@@ -221,6 +247,16 @@ impl BrowserAudio {
         } else {
             Err(JsValue::from_str("Failed to assign message field"))
         }
+    }
+
+    fn generate_session_seed() -> Result<u64, JsValue> {
+        let window = web_sys::window().ok_or_else(|| JsValue::from_str("Window unavailable"))?;
+        let crypto = window.crypto()?;
+        let mut bytes = [0_u8; 8];
+
+        crypto.get_random_values_with_u8_array(&mut bytes)?;
+
+        Ok(u64::from_le_bytes(bytes))
     }
 }
 
