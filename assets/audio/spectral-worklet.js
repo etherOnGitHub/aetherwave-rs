@@ -13,6 +13,10 @@ const VALID_MODES = new Set([0, 2, 4, 5, 7, 9, 11]);
 
 const MAX_TRANSITION_SECONDS = 60;
 
+const TELEMETRY_VERSION = 1;
+const TELEMETRY_FRAME_BYTES = 128;
+const TELEMETRY_RATE = 30;
+
 class SpectralWorklet extends AudioWorkletProcessor {
     constructor(options) {
         super();
@@ -38,6 +42,14 @@ class SpectralWorklet extends AudioWorkletProcessor {
 
         this.samples = [null, null];
 
+        this.telemetryEnabled = false;
+        this.telemetryAccumulator = 0;
+        this.telemetryView = null;
+        this.telemetryBuffer = new Uint8Array(
+            TELEMETRY_FRAME_BYTES
+        );
+        this.telemetrySupported = this.validateTelemetry();
+
         this.port.onmessage = ({ data }) => {
             this.handleMessage(data);
         };
@@ -45,6 +57,66 @@ class SpectralWorklet extends AudioWorkletProcessor {
             type: "ready",
             sampleRate,
         });
+    }
+    validateTelemetry() {
+        const wasm = this.wasm;
+
+        return (
+            typeof wasm.audio_telemetry_ptr === "function" &&
+            typeof wasm.audio_telemetry_size === "function" &&
+            typeof wasm.audio_telemetry_version === "function" &&
+            wasm.audio_telemetry_version() === TELEMETRY_VERSION &&
+            wasm.audio_telemetry_size() === TELEMETRY_FRAME_BYTES
+        );
+    }
+    publishTelemetry() {
+        const pointer = this.wasm.audio_telemetry_ptr(
+            this.processor
+        );
+
+        if (!pointer) {
+            this.telemetryEnabled = false;
+            return;
+        }
+
+        const memory = this.memory.buffer;
+
+        if (
+            pointer < 0 || pointer + TELEMETRY_FRAME_BYTES > memory.byteLength
+        ) {
+            this.telemetryEnabled = false;
+            return;
+        }
+
+        if (
+            !this.telemetryView ||
+            this.telemetryView.buffer !== memory ||
+            this.telemetryView.byteOffset !== pointer
+        ) {
+            this.telemetryView = new Uint8Array(
+                memory,
+                pointer,
+                TELEMETRY_FRAME_BYTES
+            );
+        }
+        this.telemetryBuffer.set(this.telemetryView);
+
+        this.port.postMessage({
+            type: "harmonic-telemetry",
+            frame: this.telemetryBuffer,
+        });
+    }
+    advanceTelemetry(frames) {
+        if (!this.telemetryEnabled) {
+            return;
+        }
+
+        this.telemetryAccumulator += frames * TELEMETRY_RATE;
+
+        if (this.telemetryAccumulator >= sampleRate) {
+            this.telemetryAccumulator %= sampleRate;
+            this.publishTelemetry();
+        }
     }
     validDuration(seconds) {
         return (
@@ -89,6 +161,24 @@ class SpectralWorklet extends AudioWorkletProcessor {
         }
 
         switch (data.type) {
+            case "telemetry": {
+                if (typeof data.enabled !== "boolean") {
+                    this.respond(data, STATUS.INVALID_MESSAGE);
+                    return;
+                }
+                if (data.enabled && !this.telemetrySupported) {
+                    this.respond(data, STATUS.UNKNOWN_COMMAND);
+                    return;
+                }
+                this.telemetryEnabled = data.enabled;
+                this.telemetryAccumulator = 0;
+                this.respond(data, STATUS.OK)
+
+                if (this.telemetryEnabled) {
+                    this.publishTelemetry();
+                }
+                break;
+            }
             case "gain": {
                 if (!Number.isFinite(data.value)) {
                     this.respond(
@@ -239,6 +329,10 @@ class SpectralWorklet extends AudioWorkletProcessor {
             this.processor = 0;
             this.outputPtrs = [0, 0];
             this.samples = [null, null];
+
+            this.telemetryEnabled = false;
+            this.telemetryView = null;
+            this.telemetryAccumulator = 0;
         }
     }
 
@@ -267,6 +361,8 @@ class SpectralWorklet extends AudioWorkletProcessor {
 
             return true;
         }
+        this.advanceTelemetry(frames);
+
         const buffer = this.memory.buffer;
 
         for (let i = 0; i < 2; i++) {

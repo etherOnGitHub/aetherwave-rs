@@ -6,6 +6,7 @@ pub mod plan;
 pub mod registry;
 pub mod runtime;
 pub mod scale;
+pub mod snapshot;
 pub mod trajectory;
 pub mod transition;
 

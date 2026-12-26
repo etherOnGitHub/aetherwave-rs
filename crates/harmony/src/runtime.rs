@@ -2,6 +2,7 @@ use crate::{
     context::HarmonicContext,
     pitch::PitchClass,
     registry::{LANE_COUNT, PitchId, PitchRegistry, TransitionError},
+    snapshot::{HarmonicSnapshot, VoiceSnapshot},
     trajectory::{PitchTrajectory, TrajectoryError},
 };
 
@@ -56,6 +57,18 @@ impl HarmonicRuntime {
         440.0 * 2.0_f64.powf((f64::from(note) - 69.0) / 12.0)
     }
 
+    pub fn snapshot(&self) -> HarmonicSnapshot {
+        let voices = std::array::from_fn(|index| VoiceSnapshot::from(&self.trajectories[index]));
+        HarmonicSnapshot {
+            target_context: self.context(),
+            settled_context: self.settled_context(),
+            voices,
+            active_mask: self.active_mask(),
+            progress: self.transition_progress() as f32,
+            remaining_samples: self.remaining_samples(),
+        }
+    }
+
     #[inline]
     pub const fn context(&self) -> HarmonicContext {
         self.registry.context()
@@ -94,6 +107,27 @@ impl HarmonicRuntime {
     #[inline]
     pub const fn active_mask(&self) -> u8 {
         self.active_mask
+    }
+
+    #[inline]
+    pub fn remaining_samples(&self) -> u32 {
+        if self.active_mask == 0 {
+            return 0;
+        }
+        let index = self.active_mask.trailing_zeros() as usize;
+
+        self.trajectories[index].remaining()
+    }
+
+    #[inline]
+    pub fn transition_progress(&self) -> f64 {
+        if self.active_mask == 0 {
+            return 1.0;
+        }
+
+        let index = self.active_mask.trailing_zeros() as usize;
+
+        self.trajectories[index].progress()
     }
 
     /// MIDI 54..=77 admits two octaves of every pitch class. Compare against
@@ -192,6 +226,109 @@ mod tests {
 
     fn runtime() -> HarmonicRuntime {
         HarmonicRuntime::new(major(PitchClass::C)).unwrap()
+    }
+
+    #[test]
+    fn snapshot_tracks_the_departing_lane_until_the_exact_final_sample() {
+        let mut h = runtime();
+        let start = h.snapshot();
+        let f = h.resolve(PitchClass::F).unwrap();
+        let g = major(PitchClass::G);
+        assert_eq!(start.progress, 1.0);
+        assert_eq!(start.remaining_samples, 0);
+        assert!(!start.is_transitioning());
+
+        // F moves to F sharp while the other six lanes stay fixed.
+        h.transition_to(g, 8).unwrap();
+        for elapsed in 0..8 {
+            let s = h.snapshot();
+            assert_eq!(s.target_context, g);
+            assert_eq!(s.settled_context, major(PitchClass::C));
+            assert_eq!(s.active_mask, 1 << f.index());
+            assert_eq!(s.remaining_samples, 8 - elapsed);
+            assert_eq!(s.progress, elapsed as f32 / 8.0);
+            for (i, voice) in s.voices.iter().enumerate() {
+                if i == f.index() {
+                    assert_eq!(voice.current_hz, h.frequency(f) as f32);
+                    assert_eq!(voice.target_hz, h.target_frequency(f) as f32);
+                    assert!((voice.cents_displacement - 12.5 * elapsed as f32).abs() < 0.001);
+                } else {
+                    assert_eq!(*voice, start.voices[i]);
+                }
+            }
+            h.advance();
+        }
+        let end = h.snapshot();
+        assert_eq!(end.target_context, g);
+        assert_eq!(end.settled_context, g);
+        assert_eq!(end.progress, 1.0);
+        assert_eq!(end.remaining_samples, 0);
+        assert!(!end.is_transitioning());
+    }
+
+    #[test]
+    fn snapshot_clock_matches_all_active_lanes_after_interruption() {
+        let mut h = runtime();
+        h.transition_to(major(PitchClass::G), 32).unwrap();
+        h.advance();
+        let before = h.snapshot();
+        // The moving F sharp and newly moving C sharp share the new clock.
+        h.transition_to(major(PitchClass::D), 16).unwrap();
+        for elapsed in 0..16 {
+            let s = h.snapshot();
+            assert_eq!(s.moving_voice_count(), 2);
+            assert_eq!(s.remaining_samples, 16 - elapsed);
+            assert_eq!(s.progress, elapsed as f32 / 16.0);
+            for (i, t) in h.trajectories.iter().enumerate() {
+                if t.is_active() {
+                    assert_eq!(s.voices[i].origin_hz, before.voices[i].current_hz);
+                    assert_eq!(s.remaining_samples, t.remaining());
+                    assert_eq!(s.progress, t.progress() as f32);
+                }
+            }
+            h.advance();
+        }
+        assert_eq!(h.snapshot().settled_context, major(PitchClass::D));
+    }
+
+    #[test]
+    fn snapshot_clears_pending_motion_on_instant_retarget() {
+        let mut h = runtime();
+        h.transition_to(major(PitchClass::D), 16).unwrap();
+        h.advance();
+        let target = major(PitchClass::G);
+        h.transition_to(target, 0).unwrap();
+        let s = h.snapshot();
+        assert_eq!(s.target_context, target);
+        assert_eq!(s.settled_context, target);
+        assert_eq!(s.remaining_samples, 0);
+        assert_eq!(s.progress, 1.0);
+        assert_eq!(s.active_mask, 0);
+        for v in s.voices {
+            assert_eq!(v.origin_hz, v.current_hz);
+            assert_eq!(v.current_hz, v.target_hz);
+            assert_eq!(v.cents_displacement, 0.0);
+        }
+    }
+
+    #[test]
+    fn repeated_snapshots_leave_pitch_trajectories_bit_identical() {
+        let mut observed = runtime();
+        let mut control = runtime();
+        for (root, samples, steps) in [(PitchClass::D, 512, 151), (PitchClass::F, 256, 300)] {
+            observed.transition_to(major(root), samples).unwrap();
+            control.transition_to(major(root), samples).unwrap();
+            for _ in 0..steps {
+                assert_eq!(observed.snapshot(), observed.snapshot());
+                observed.advance();
+                control.advance();
+                // Compare full precision, since f32 snapshots could hide drift.
+                for (a, b) in observed.trajectories.iter().zip(&control.trajectories) {
+                    assert_eq!(a.current_hz().to_bits(), b.current_hz().to_bits());
+                    assert_eq!(a.remaining(), b.remaining());
+                }
+            }
+        }
     }
 
     fn assert_close(actual: f64, expected: f64) {

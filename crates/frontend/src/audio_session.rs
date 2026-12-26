@@ -1,3 +1,5 @@
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+use aetherwave_harmony::snapshot::HarmonicSnapshot;
 use leptos::prelude::*;
 
 #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
@@ -15,6 +17,9 @@ pub(crate) struct AudioSession {
     failed: RwSignal<bool>,
 
     #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+    telemetry: RwSignal<Option<HarmonicSnapshot>>,
+
+    #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
     engine: StoredValue<Option<BrowserAudio>, LocalStorage>,
 
     #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
@@ -29,11 +34,19 @@ impl AudioSession {
             failed: RwSignal::new(false),
 
             #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+            telemetry: RwSignal::new(None),
+
+            #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
             engine: StoredValue::new_local(None),
 
             #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
             harmony: RwSignal::new(HarmonyState::default()),
         }
+    }
+
+    #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+    pub(crate) fn telemetry(self) -> Option<HarmonicSnapshot> {
+        self.telemetry.get()
     }
 
     pub(crate) fn enabled(self) -> bool {
@@ -58,9 +71,10 @@ impl AudioSession {
             let next = !self.enabled.get_untracked();
 
             let result = self.engine.with_value(|engine| {
-                engine
-                    .as_ref()
-                    .map(|audio| audio.set_gain(if next { 0.1 } else { 0.0 }))
+                engine.as_ref().map(|audio| {
+                    audio.set_telemetry(next)?;
+                    audio.set_gain(if next { 0.1 } else { 0.0 })
+                })
             });
 
             if let Some(result) = result {
@@ -81,12 +95,18 @@ impl AudioSession {
 
             spawn_local(async move {
                 let result = BrowserAudio::new().await.and_then(|mut audio| {
-                    audio.set_command_result_handler(move |acknowledgement| {
-                        let _ = self
-                            .harmony
-                            .try_update(|state| state.resolve(acknowledgement));
-                    });
+                    audio.set_message_handlers(
+                        move |acknowledgement| {
+                            let _ = self
+                                .harmony
+                                .try_update(|state| state.resolve(acknowledgement));
+                        },
+                        move |snapshot| {
+                            let _ = self.telemetry.try_set(Some(snapshot));
+                        },
+                    );
 
+                    audio.set_telemetry(true)?;
                     audio.set_gain(0.1)?;
 
                     Ok(audio)

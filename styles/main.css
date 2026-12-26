@@ -369,6 +369,7 @@ h2 {
     min-height: 440px;
   }
 }
+
 /* Keep the instrument legible over moving waves in either colour scheme. */
 .harmony {
   width: fit-content;
@@ -379,14 +380,21 @@ h2 {
   background: rgb(8 8 8 / 90%);
   font: 0.875rem/1.4 system-ui, sans-serif;
 }
-.harmony-row, .harmony label {
+
+.harmony-row,
+.harmony label {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 0.375rem;
   margin-bottom: 0.5rem;
 }
-.harmony label { margin: 0; accent-color: var(--blue-4); }
+
+.harmony label {
+  margin: 0;
+  accent-color: var(--blue-4);
+}
+
 .harmony button {
   min-width: 2.5rem;
   min-height: 2.75rem;
@@ -397,11 +405,92 @@ h2 {
   font: inherit;
   cursor: pointer;
 }
+
 .harmony button[aria-pressed="true"] {
   background: var(--blue-5);
   color: #080808;
 }
-.harmony button:enabled:hover { border-color: var(--blue-5); }
-.harmony :focus-visible { outline: 2px solid var(--red-2); }
-.harmony button:disabled { opacity: 0.65; cursor: default; }
-.harmony [role="status"] { color: var(--blue-5); }
+
+.harmony button:enabled:hover {
+  border-color: var(--blue-5);
+}
+
+.harmony :focus-visible {
+  outline: 2px solid var(--red-2);
+}
+
+.harmony button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.harmony [role="status"] {
+  color: var(--blue-5);
+}
+
+/* Live harmonic engine diagnostics. */
+.diagnostics {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid #343434;
+
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+
+  color: #fafafa;
+  overflow-x: auto;
+}
+
+/* Global transition information. */
+.diagnostics p {
+  margin: 0 0 1rem;
+  color: var(--blue-5);
+  line-height: 1.6;
+}
+
+/* Fixed geometry prevents changing values shifting columns. */
+.diagnostics table {
+  width: 100%;
+  min-width: 340px;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+/* Numerical alignment. */
+.diagnostics th,
+.diagnostics td {
+  padding: 0.5rem 0.65rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Column identifiers. */
+.diagnostics thead th {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--blue-4);
+  border-bottom: 1px solid #454545;
+}
+
+/* Persistent lane identifiers. */
+.diagnostics th:first-child {
+  text-align: left;
+  color: #a3a3a3;
+}
+
+/* Separate observations visually. */
+.diagnostics tbody tr {
+  border-bottom: 1px solid #222;
+}
+
+/* Highlight the current frequency. */
+.diagnostics tbody td:nth-child(2) {
+  color: var(--blue-5);
+}
+
+/* Emphasise pitch displacement. */
+.diagnostics tbody td:last-child {
+  color: var(--red-2);
+}

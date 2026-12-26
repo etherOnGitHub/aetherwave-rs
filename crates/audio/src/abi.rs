@@ -1,4 +1,5 @@
 use crate::processor::AudioProcessor;
+use crate::telemetry::{TELEMETRY_FRAME_BYTES, TELEMETRY_VERSION, TelemetryFrame};
 
 use aetherwave_harmony::{context::HarmonicContext, mode::Mode, pitch::PitchClass};
 
@@ -87,6 +88,27 @@ pub unsafe extern "C" fn audio_output_ptr(
     };
 
     processor.output_ptr(channel)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn audio_telemetry_ptr(
+    processor: *mut AudioProcessor,
+) -> *const TelemetryFrame {
+    let Some(processor) = (unsafe { processor.as_mut() }) else {
+        return ptr::null();
+    };
+
+    processor.capture_telemetry()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn audio_telemetry_size() -> u32 {
+    TELEMETRY_FRAME_BYTES as u32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn audio_telemetry_version() -> u32 {
+    u32::from(TELEMETRY_VERSION)
 }
 
 #[unsafe(no_mangle)]
@@ -186,6 +208,13 @@ mod tests {
     struct TestProcessor(*mut AudioProcessor);
 
     impl TestProcessor {
+        // Copy each frame before the next mutable processor call.
+        fn capture(&self) -> (usize, TelemetryFrame) {
+            let frame = unsafe { audio_telemetry_ptr(self.0) };
+            assert!(!frame.is_null() && frame.is_aligned());
+            (frame as usize, unsafe { *frame })
+        }
+
         fn new() -> Self {
             let processor = audio_create(SAMPLE_RATE);
 
@@ -201,6 +230,79 @@ mod tests {
                 audio_destroy(self.0);
             }
         }
+    }
+
+    #[test]
+    fn telemetry_contract_and_initial_context() {
+        assert_eq!(audio_telemetry_version(), 1);
+        assert_eq!(audio_telemetry_size(), 128);
+        assert!(unsafe { audio_telemetry_ptr(ptr::null_mut()) }.is_null());
+        let (_, frame) = TestProcessor::new().capture();
+        assert_eq!((frame.target_root, frame.target_mode), (0, 0));
+        assert_eq!((frame.settled_root, frame.settled_mode), (0, 0));
+        assert_eq!((frame.active_mask, frame.remaining_samples), (0, 0));
+        assert_eq!(frame.progress, 1.0);
+    }
+
+    #[test]
+    fn telemetry_buffers_are_stable_and_isolated_across_interruptions() {
+        let a = TestProcessor::new();
+        let b = TestProcessor::new();
+        let (address, initial) = a.capture();
+        assert_ne!(address, b.capture().0);
+        unsafe {
+            assert_eq!(audio_next_fifth(a.0, 0.01), STATUS_OK);
+            assert_eq!(audio_process(a.0, 240), 1);
+        }
+        let (mid_address, mid) = a.capture();
+        assert_eq!(address, mid_address);
+        assert_eq!((mid.target_root, mid.settled_root), (7, 0));
+        assert_eq!((mid.progress, mid.remaining_samples), (0.5, 240));
+        unsafe {
+            assert_eq!(audio_next_fifth(a.0, 0.02), STATUS_OK);
+        }
+        let (new_address, next) = a.capture();
+        assert_eq!(address, new_address);
+        assert_eq!((next.target_root, next.settled_root), (2, 0));
+        assert_eq!((next.progress, next.remaining_samples), (0.0, 960));
+        for (before, after) in mid.voices.iter().zip(next.voices) {
+            assert_eq!(before.current_hz, after.current_hz);
+        }
+        assert_eq!(b.capture().1, initial);
+    }
+
+    #[test]
+    fn telemetry_preserves_every_stereo_sample() {
+        let observed = TestProcessor::new();
+        let control = TestProcessor::new();
+        let mut audible = [false; 2];
+        // Read only the 128 frames written successfully by each live processor.
+        unsafe {
+            for p in [observed.0, control.0] {
+                audio_set_gain(p, 0.1);
+            }
+            for block in 0..64 {
+                for p in [observed.0, control.0] {
+                    if block == 4 || block == 12 {
+                        assert_eq!(audio_next_fifth(p, 0.05), STATUS_OK);
+                    }
+                    assert_eq!(audio_process(p, 128), 1);
+                }
+                observed.capture();
+                for (channel, active) in audible.iter_mut().enumerate() {
+                    let a = audio_output_ptr(observed.0, channel as u32);
+                    let b = audio_output_ptr(control.0, channel as u32);
+                    assert!(!a.is_null() && !b.is_null());
+                    for i in 0..128 {
+                        let sample = *a.add(i);
+                        assert!(sample.is_finite());
+                        *active |= sample != 0.0;
+                        assert_eq!(sample.to_bits(), (*b.add(i)).to_bits());
+                    }
+                }
+            }
+        }
+        assert_eq!(audible, [true, true]);
     }
 
     #[test]

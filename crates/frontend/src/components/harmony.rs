@@ -50,6 +50,78 @@ pub(super) fn Harmony() -> impl IntoView {
                 else if let Some(error) = current.error { error.to_owned() }
                 else { format!("Target / {} {:?}", ROOTS[current.target.root.index()], current.target.mode) }
             }}</div>
+            <Diagnostics/>
         </section>
+    }
+}
+
+#[component]
+fn Diagnostics() -> impl IntoView {
+    let session = expect_context::<AudioSession>();
+
+    view! {
+        <div class="diagnostics">
+            <p>
+                {move || session.telemetry().map_or_else(
+                    || "waitingfor telemetry".to_owned(),
+                    |s| format!(
+                        "{} {:?} → {} {:?} | {:.1}% | {} moving | {} samples left",
+
+                        ROOTS[s.settled_context.root.index()],
+                        s.settled_context.mode,
+
+                        ROOTS[s.target_context.root.index()],
+                        s.target_context.mode,
+
+                        s.progress * 100.0,
+                        s.moving_voice_count(),
+                        s.remaining_samples
+                    )
+                )}
+            </p>
+            <table>
+                <thead>
+                    <tr>
+                        <th>"Lane"</th>
+                        <th>"Hz"</th>
+                        <th>"Target Hz"</th>
+                        <th>"Cents"</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {(0..aetherwave_harmony::registry::LANE_COUNT)
+                        .map(|i| {
+                            let voice = Memo::new(move |_| {
+                                session.telemetry().map(|s| s.voices[i])
+                            });
+
+                            view! {
+                                <tr>
+                                    <th scope="row">
+                                        {i + 1}
+                                    </th>
+                                    <td>
+                                        {move || voice.get().map(|v| {
+                                            format!("{:.2}", v.current_hz)
+                                        })}
+                                    </td>
+                                    <td>
+                                        {move || voice.get().map(|v| {
+                                            format!("{:.2}", v.target_hz)
+                                        })}
+                                    </td>
+                                    <td>
+                                        {move || voice.get().map(|v| {
+                                            format!("{:+.1}", v.cents_displacement)
+                                        })}
+                                    </td>
+                                </tr>
+                            }
+                        })
+                        .collect_view()
+                    }
+                </tbody>
+            </table>
+        </div>
     }
 }

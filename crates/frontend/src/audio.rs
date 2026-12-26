@@ -1,6 +1,7 @@
+use aetherwave_harmony::snapshot::HarmonicSnapshot;
 use std::cell::Cell;
 
-use js_sys::{Object, Reflect, WebAssembly};
+use js_sys::{Object, Reflect, Uint8Array, WebAssembly};
 
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 
@@ -11,13 +12,14 @@ use web_sys::{
 };
 
 use crate::harmonic_command::{HarmonicAcknowledgement, HarmonicMessage};
+use crate::harmonic_telemetry::{TELEMETRY_FRAME_BYTES, decode_telemetry};
 
 pub struct BrowserAudio {
     context: AudioContext,
     node: AudioWorkletNode,
     port: MessagePort,
     next_request_id: Cell<u32>,
-    command_listener: Option<Closure<dyn FnMut(MessageEvent)>>,
+    message_listener: Option<Closure<dyn FnMut(MessageEvent)>>,
 }
 
 impl BrowserAudio {
@@ -34,7 +36,7 @@ impl BrowserAudio {
                 node,
                 port,
                 next_request_id: Cell::new(1),
-                command_listener: None,
+                message_listener: None,
             }),
             Err(error) => {
                 if let Ok(promise) = context.close() {
@@ -92,31 +94,43 @@ impl BrowserAudio {
         Ok(node)
     }
 
-    pub(crate) fn set_command_result_handler(
+    pub(crate) fn set_message_handlers(
         &mut self,
-        mut handler: impl FnMut(HarmonicAcknowledgement) + 'static,
+        mut on_command: impl FnMut(HarmonicAcknowledgement) + 'static,
+        mut on_telemetry: impl FnMut(HarmonicSnapshot) + 'static,
     ) {
         let listener = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-            if let Some(acknowledgement) = Self::decode_acknowledgement(event.data()) {
-                handler(acknowledgement);
+            let data = event.data();
+
+            let Some(kind) = Reflect::get(&data, &JsValue::from_str("type"))
+                .ok()
+                .and_then(|value| value.as_string())
+            else {
+                return;
+            };
+
+            match kind.as_str() {
+                "command-result" => {
+                    if let Some(ack) = Self::decode_acknowledgement(data) {
+                        on_command(ack);
+                    }
+                }
+                "harmonic-telemetry" => {
+                    if let Some(snapshot) = Self::decode_telemetry_message(&data) {
+                        on_telemetry(snapshot);
+                    }
+                }
+                _ => {}
             }
         });
 
         self.port
             .set_onmessage(Some(listener.as_ref().unchecked_ref()));
 
-        self.command_listener = Some(listener);
+        self.message_listener = Some(listener);
     }
 
     fn decode_acknowledgement(data: JsValue) -> Option<HarmonicAcknowledgement> {
-        let kind = Reflect::get(&data, &JsValue::from_str("type"))
-            .ok()?
-            .as_string()?;
-
-        if kind != "command-result" {
-            return None;
-        }
-
         let command = Reflect::get(&data, &JsValue::from_str("command"))
             .ok()?
             .as_string()?;
@@ -132,11 +146,34 @@ impl BrowserAudio {
         HarmonicAcknowledgement::decode(&command, request_id, status)
     }
 
+    fn decode_telemetry_message(data: &JsValue) -> Option<HarmonicSnapshot> {
+        let frame = Reflect::get(data, &JsValue::from_str("frame")).ok()?;
+        let frame = frame.dyn_into::<Uint8Array>().ok()?;
+
+        if frame.length() as usize != TELEMETRY_FRAME_BYTES {
+            return None;
+        }
+
+        let mut bytes = [0_u8; TELEMETRY_FRAME_BYTES];
+
+        frame.copy_to(&mut bytes);
+        decode_telemetry(&bytes).ok()
+    }
+
     pub fn set_gain(&self, gain: f32) -> Result<(), JsValue> {
         let message = Object::new();
 
         Self::set_message_field(&message, "type", JsValue::from_str("gain"))?;
         Self::set_message_field(&message, "value", JsValue::from_f64(f64::from(gain)))?;
+
+        self.port.post_message(&message)
+    }
+
+    pub(crate) fn set_telemetry(&self, enabled: bool) -> Result<(), JsValue> {
+        let message = Object::new();
+
+        Self::set_message_field(&message, "type", JsValue::from_str("telemetry"))?;
+        Self::set_message_field(&message, "enabled", JsValue::from_bool(enabled))?;
 
         self.port.post_message(&message)
     }

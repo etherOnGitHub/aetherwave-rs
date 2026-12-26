@@ -8,6 +8,9 @@ use aetherwave_harmony::{
     runtime::{HarmonicRuntime, RuntimeError},
 };
 
+#[cfg(any(target_arch = "wasm32", test))]
+use crate::telemetry::TelemetryFrame;
+
 const MAX_FRAMES: usize = 2048;
 
 pub struct AudioProcessor {
@@ -19,6 +22,9 @@ pub struct AudioProcessor {
 
     left: [f32; MAX_FRAMES],
     right: [f32; MAX_FRAMES],
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    telemetry: TelemetryFrame,
 
     gain: OnePole,
     target_gain: f32,
@@ -35,6 +41,10 @@ impl AudioProcessor {
         let harmony =
             HarmonicRuntime::new(context).expect("Initial harmonic context must be valid");
         let drone = Drone::new(&harmony, sample_rate);
+
+        #[cfg(any(target_arch = "wasm32", test))]
+        let telemetry = TelemetryFrame::from(harmony.snapshot());
+
         Self {
             harmony,
             drone,
@@ -43,6 +53,10 @@ impl AudioProcessor {
             sample_position: 0,
             left: [0.0; MAX_FRAMES],
             right: [0.0; MAX_FRAMES],
+
+            #[cfg(any(target_arch = "wasm32", test))]
+            telemetry,
+
             gain: OnePole::new(sample_rate, 0.03),
             target_gain: 0.0,
         }
@@ -92,6 +106,15 @@ impl AudioProcessor {
 
     pub fn harmony(&self) -> &HarmonicRuntime {
         &self.harmony
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn capture_telemetry(&mut self) -> *const TelemetryFrame {
+        let snapshot = self.harmony.snapshot();
+
+        self.telemetry = TelemetryFrame::from(snapshot);
+
+        std::ptr::from_ref(&self.telemetry)
     }
 
     pub fn output_ptr(&self, channel: u32) -> *const f32 {

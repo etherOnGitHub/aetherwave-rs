@@ -5,6 +5,9 @@ mod components;
 #[cfg(any(test, all(feature = "hydrate", target_arch = "wasm32")))]
 mod harmonic_command;
 
+#[cfg(any(test, all(feature = "hydrate", target_arch = "wasm32")))]
+mod harmonic_telemetry;
+
 #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
 mod audio;
 

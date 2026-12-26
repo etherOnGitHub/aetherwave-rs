@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+
+// Use the shipped module and model MessagePort's synchronous snapshot of data.
+const module = new WebAssembly.Module(readFileSync("assets/audio/pkg/aetherwave_audio_bg.wasm"));
+const source = readFileSync("assets/audio/spectral-worklet.js", "utf8");
+
+function create(sampleRate = 48000, incompatible = false) {
+    let Worklet;
+    const frames = [], replies = [];
+    class AudioWorkletProcessor {
+        port = { postMessage(message) {
+            const copy = structuredClone(message);
+            if (copy.type === "harmonic-telemetry") frames.push(copy.frame);
+            if (copy.type === "command-result") replies.push(copy);
+        }};
+    }
+    // Only override the version for the incompatible-module test.
+    const Instance = incompatible ? class {
+        exports = { ...new WebAssembly.Instance(module).exports, audio_telemetry_version: () => 99 };
+    } : WebAssembly.Instance;
+    runInNewContext(source, {
+        AudioWorkletProcessor, sampleRate, WebAssembly: { Instance },
+        registerProcessor(name, ctor) {
+            assert.equal(name, "aetherwave-spectral");
+            Worklet = ctor;
+        }
+    });
+    const w = new Worklet({ processorOptions: { module } });
+    function send(type, fields = {}, status = 0) {
+        w.port.onmessage({ data: { type, ...fields } });
+        assert.equal(replies.pop()?.status, status);
+    }
+    const stereo = [new Float32Array(128), new Float32Array(128)];
+    const outputs = [stereo];
+    const tick = () => w.process(null, outputs);
+    function render(samples) {
+        while (samples >= 128) {
+            assert.equal(tick(), true);
+            samples -= 128;
+        }
+        if (samples) assert.equal(w.process(null, [[new Float32Array(samples)]]), true);
+    }
+    return { frames, send, render, tick, stereo, w };
+}
+
+for (const rate of [44100, 48000, 96000]) {
+    const a = create(rate);
+    a.render(rate);
+    a.send("telemetry", { enabled: 1 }, 7);
+    assert.equal(a.frames.length, 0);
+    a.send("telemetry", { enabled: true });
+    assert.equal(a.frames.length, 1);
+    assert.equal(a.frames[0].length, 128);
+    const first = a.frames[0].slice();
+    a.send("next-fifth", { seconds: 1 });
+    a.render(rate / 2);
+    assert.equal(a.frames.length, 16);
+    const mid = new DataView(a.frames.at(-1).buffer);
+    assert.equal(mid.getFloat32(8, true), 0.5);
+    assert.equal(mid.getUint32(12, true), rate / 2);
+    a.send("next-fifth", { seconds: 1 });
+    a.w.memory.grow(1);
+    a.render(rate / 2);
+    assert.equal(a.frames.length, 31);
+    assert.equal(a.frames.at(-1)[3], 2);
+    assert.equal(new DataView(a.frames.at(-1).buffer).getFloat32(8, true), 0.5);
+    assert.deepEqual(a.frames[0], first);
+    a.send("telemetry", { enabled: false });
+    a.render(rate);
+    assert.equal(a.frames.length, 31);
+    a.send("destroy");
+    assert.equal(a.tick(), false);
+    console.log(rate, "Hz subscription, timing, interruption, memory growth and teardown passed");
+}
+
+const old = create(48000, true);
+old.send("telemetry", { enabled: true }, 6);
+old.send("gain", { value: 0.1 });
+old.render(1024);
+assert(old.stereo[0].some(x => x !== 0));
+old.send("destroy");
+
+const a = create(), b = create();
+a.send("telemetry", { enabled: true });
+for (const p of [a,b]) {
+    p.send("gain", {value: 0.1});
+    p.send("next-fifth", {seconds: 2});
+}
+for (let i = 0; i < 750; i++) {
+    a.tick();
+    b.tick();
+    for (const ch of [0,1]) {
+        assert.deepEqual(new Uint32Array(a.stereo[ch].buffer), new Uint32Array(b.stereo[ch].buffer));
+    }
+}
+assert.equal(a.frames.length, 61);
+console.log("Incompatible ABI fallback and stereo equivalence passed");
+
+// Indicative Node timings only. Alternate order to reduce warmup bias.
+function measure(p) {
+    const start = performance.now();
+    for (let i = 0; i < 750; i++) p.tick();
+    return (performance.now() - start) * 1000 / 750;
+}
+const times = new Map([[a, []], [b, []]]);
+for (let i = 0; i < 11; i++) {
+    for (const p of i % 2 ? [a,b] : [b,a]) times.get(p).push(measure(p));
+}
+for (const p of [a,b]) {
+    console.log(p === a ? "On" : "Off", times.get(p).sort((x,y) => x-y)[5], "median us/block");
+    p.send("destroy");
+}
