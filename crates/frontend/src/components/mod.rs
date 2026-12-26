@@ -17,3 +17,6 @@ pub use header::Header;
 pub use hero::Hero;
 pub use projects::Projects;
 pub use spectrum::Spectrum;
+
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+mod harmony;

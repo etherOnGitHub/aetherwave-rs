@@ -2,8 +2,10 @@ use leptos::prelude::*;
 
 #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
 use {
-    crate::audio::BrowserAudio, crate::harmonic_command::HarmonicAcknowledgement,
-    leptos::reactive::owner::LocalStorage, wasm_bindgen_futures::spawn_local,
+    crate::audio::BrowserAudio,
+    crate::harmonic_command::{HarmonicCommand, HarmonyState},
+    leptos::reactive::owner::LocalStorage,
+    wasm_bindgen_futures::spawn_local,
 };
 
 #[derive(Clone, Copy)]
@@ -16,7 +18,7 @@ pub(crate) struct AudioSession {
     engine: StoredValue<Option<BrowserAudio>, LocalStorage>,
 
     #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
-    last_harmonic_ack: RwSignal<Option<HarmonicAcknowledgement>>,
+    pub(crate) harmony: RwSignal<HarmonyState>,
 }
 
 impl AudioSession {
@@ -30,7 +32,7 @@ impl AudioSession {
             engine: StoredValue::new_local(None),
 
             #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
-            last_harmonic_ack: RwSignal::new(None),
+            harmony: RwSignal::new(HarmonyState::default()),
         }
     }
 
@@ -80,7 +82,9 @@ impl AudioSession {
             spawn_local(async move {
                 let result = BrowserAudio::new().await.and_then(|mut audio| {
                     audio.set_command_result_handler(move |acknowledgement| {
-                        let _ = self.last_harmonic_ack.try_set(Some(acknowledgement));
+                        let _ = self
+                            .harmony
+                            .try_update(|state| state.resolve(acknowledgement));
                     });
 
                     audio.set_gain(0.1)?;
@@ -107,7 +111,34 @@ impl AudioSession {
         }
     }
     #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
-    pub(crate) fn last_harmonic_ack(self) -> Option<HarmonicAcknowledgement> {
-        self.last_harmonic_ack.get()
+    pub(crate) fn send(self, command: HarmonicCommand, seconds: f32) {
+        // Serialize only until acknowledgement. A glide can still be interrupted.
+        if !self.enabled.get_untracked() || self.harmony.get_untracked().pending() {
+            return;
+        }
+        let Some(message) = command.encode(seconds) else {
+            return;
+        };
+        let result = self.engine.with_value(|engine| {
+            engine
+                .as_ref()
+                .map(|audio| audio.post_harmonic_command(message))
+        });
+        match result {
+            Some(Ok(id)) => {
+                self.harmony
+                    .update(|state| state.begin(id, command, message.kind));
+                // A lost reply leaves relative commands ambiguous. Recover with an absolute context.
+                set_timeout(
+                    move || {
+                        let _ = self.harmony.try_update(|state| state.expire(id));
+                    },
+                    std::time::Duration::from_secs(3),
+                );
+            }
+            _ => self
+                .harmony
+                .update(|state| state.error = Some("Could not send change.")),
+        }
     }
 }

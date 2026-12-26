@@ -1,7 +1,5 @@
 use std::cell::Cell;
 
-use aetherwave_harmony::{context::HarmonicContext, mode::Mode};
-
 use js_sys::{Object, Reflect, WebAssembly};
 
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
@@ -12,7 +10,7 @@ use web_sys::{
     AudioContext, AudioWorkletNode, AudioWorkletNodeOptions, MessageEvent, MessagePort, Response,
 };
 
-use crate::harmonic_command::{HarmonicAcknowledgement, HarmonicCommand};
+use crate::harmonic_command::{HarmonicAcknowledgement, HarmonicMessage};
 
 pub struct BrowserAudio {
     context: AudioContext,
@@ -99,8 +97,8 @@ impl BrowserAudio {
         mut handler: impl FnMut(HarmonicAcknowledgement) + 'static,
     ) {
         let listener = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-            if let Some(ackknowledgement) = Self::decode_acknowledgement(event.data()) {
-                handler(ackknowledgement);
+            if let Some(acknowledgement) = Self::decode_acknowledgement(event.data()) {
+                handler(acknowledgement);
             }
         });
 
@@ -143,31 +141,8 @@ impl BrowserAudio {
         self.port.post_message(&message)
     }
 
-    pub fn set_context(&self, context: HarmonicContext, seconds: f32) -> Result<u32, JsValue> {
-        self.post_harmonic_command(HarmonicCommand::SetContext(context), seconds)
-    }
-
-    pub fn set_mode(&self, mode: Mode, seconds: f32) -> Result<u32, JsValue> {
-        self.post_harmonic_command(HarmonicCommand::SetMode(mode), seconds)
-    }
-
-    pub fn next_fifth(&self, seconds: f32) -> Result<u32, JsValue> {
-        self.post_harmonic_command(HarmonicCommand::NextFifth, seconds)
-    }
-
-    pub fn previous_fifth(&self, seconds: f32) -> Result<u32, JsValue> {
-        self.post_harmonic_command(HarmonicCommand::PreviousFifth, seconds)
-    }
-
-    fn post_harmonic_command(
-        &self,
-        command: HarmonicCommand,
-        seconds: f32,
-    ) -> Result<u32, JsValue> {
-        let payload = command.encode(seconds).ok_or_else(|| {
-            JsValue::from_str("Transition duration must be between 0 and 60 seconds")
-        })?;
-
+    // Keep all four commands on the same validated transport path.
+    pub(crate) fn post_harmonic_command(&self, payload: HarmonicMessage) -> Result<u32, JsValue> {
         let request_id = self.next_request_id.get();
 
         let message = Object::new();

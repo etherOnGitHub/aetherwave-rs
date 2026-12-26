@@ -1,7 +1,25 @@
 use super::GpuCanvas;
 use leptos::prelude::*;
 
-/// Homepage introduction and decorative orbital artwork.
+// Mount the instrument only after the visitor enables browser audio.
+#[component]
+fn Instrument() -> impl IntoView {
+    #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+    {
+        let session = expect_context::<crate::audio_session::AudioSession>();
+        return move || {
+            session
+                .enabled()
+                .then(|| view! { <super::harmony::Harmony/> })
+        };
+    }
+    #[cfg(not(all(feature = "hydrate", target_arch = "wasm32")))]
+    {
+        move || None::<()>
+    }
+}
+
+/// Homepage introduction and GPU artwork.
 #[component]
 pub fn Hero() -> impl IntoView {
     view! {
@@ -26,6 +44,7 @@ pub fn Hero() -> impl IntoView {
                         </p>
                     </div>
                 </div>
+                <Instrument/>
             </div>
         </section>
     }
