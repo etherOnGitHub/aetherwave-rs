@@ -1,12 +1,12 @@
 use crate::{
     fractional::FractionalBank,
     profile::{
-        ACTIVE_ENVELOPE, ACTIVE_PARTIALS, AudioPartial, FRACTIONAL_COUNT, FRACTIONAL_PARTIALS,
+        ACTIVE_ENVELOPE, ACTIVE_PARTIALS, AudioPartial, FRACTIONAL_PARTIALS, FractionalPartial,
         MAX_PARTIALS, PARTIAL_COUNT,
     },
 };
 use aetherwave_dsp::{Modulation, Partial, Phase, Spectrum, Table, shared_sine};
-use std::{f64::consts::TAU, sync::OnceLock};
+use std::{f64::consts::TAU, sync::Arc};
 
 pub(crate) type Drift = [Modulation; PARTIAL_COUNT];
 
@@ -18,6 +18,7 @@ pub(crate) fn at_time(seconds: f32) -> Drift {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn drift(sample_rate: f32) -> Drift {
     ACTIVE_PARTIALS.map(|partial| {
         let hz = partial.drift / TAU;
@@ -44,16 +45,64 @@ fn build_spectrum(profile: &[AudioPartial]) -> Option<Spectrum<MAX_PARTIALS>> {
     Spectrum::with_count(partials, profile.len())
 }
 
-fn active_spectrum() -> &'static Spectrum<MAX_PARTIALS> {
-    static SPECTRUM: OnceLock<Spectrum<MAX_PARTIALS>> = OnceLock::new();
-    SPECTRUM.get_or_init(|| {
-        let shaped = ACTIVE_PARTIALS.map(|mut partial| {
-            partial.amplitude =
-                ACTIVE_ENVELOPE.apply(f64::from(partial.harmonic), partial.amplitude);
-            partial
-        });
-        build_spectrum(&shaped).expect("Active audio profile must be valid")
-    })
+// Compile once per instrument. Only phases and gains vary between oscillators.
+pub(crate) struct Profile {
+    spectrum: Option<Spectrum<MAX_PARTIALS>>,
+    pub motion: Box<[Modulation]>,
+    pub fractional: Box<[FractionalPartial]>,
+}
+
+impl Profile {
+    pub fn active(rate: f32) -> Arc<Self> {
+        Self::prepare(rate, &ACTIVE_PARTIALS, &FRACTIONAL_PARTIALS)
+            .expect("valid default instrument")
+    }
+
+    pub fn prepare(
+        rate: f32,
+        harmonics: &[AudioPartial],
+        fractional: &[FractionalPartial],
+    ) -> Option<Arc<Self>> {
+        let count = harmonics.len().checked_add(fractional.len())?;
+        if !(1..=MAX_PARTIALS).contains(&count)
+            || !rate.is_finite()
+            || rate <= 0.0
+            || harmonics
+                .iter()
+                .any(|p| p.harmonic == 0 || !p.phase.is_finite() || !p.drift.is_finite())
+            || fractional.iter().any(|p| {
+                !p.ratio.is_finite()
+                    || p.ratio <= 0.0
+                    || !p.phase.is_finite()
+                    || !p.drift.is_finite()
+            })
+            || !harmonics
+                .iter()
+                .map(|p| p.amplitude.abs())
+                .chain(fractional.iter().map(|p| p.amplitude.abs()))
+                .sum::<f32>()
+                .is_finite()
+        {
+            return None;
+        }
+        let motion = harmonics
+            .iter()
+            .map(|p| Modulation::new(Phase::default(), p.drift / TAU / f64::from(rate)))
+            .collect();
+        let mut shaped = harmonics.to_vec();
+        for p in &mut shaped {
+            p.amplitude = ACTIVE_ENVELOPE.apply(p.harmonic.into(), p.amplitude);
+        }
+        let mut fractional = Box::<[_]>::from(fractional);
+        for p in &mut fractional {
+            p.amplitude = ACTIVE_ENVELOPE.apply(p.ratio, p.amplitude);
+        }
+        Some(Arc::new(Self {
+            spectrum: build_spectrum(&shaped),
+            motion,
+            fractional,
+        }))
+    }
 }
 
 pub(crate) fn midi_frequency(note: u8) -> f32 {
@@ -64,11 +113,10 @@ pub struct SpectralVoice {
     phase: Phase,
     increment: Phase,
     increment_scale: f64,
-    sample_rate: f32,
     gains: [f32; MAX_PARTIALS],
-    spectrum: &'static Spectrum<MAX_PARTIALS>,
+    profile: Arc<Profile>,
     table: &'static Table<4096>,
-    fractional: FractionalBank<FRACTIONAL_COUNT>,
+    fractional: FractionalBank,
 }
 
 impl SpectralVoice {
@@ -86,41 +134,49 @@ impl SpectralVoice {
         cents: f32,
         initial_phase: f32,
     ) -> Self {
+        Self::prepared(
+            frequency,
+            sample_rate,
+            cents,
+            initial_phase,
+            Profile::active(sample_rate),
+        )
+    }
+
+    pub(crate) fn prepared(
+        frequency: f32,
+        sample_rate: f32,
+        cents: f32,
+        initial_phase: f32,
+        profile: Arc<Profile>,
+    ) -> Self {
         assert!(frequency.is_finite() && frequency > 0.);
         assert!(sample_rate.is_finite() && sample_rate > 0.);
         let increment_scale = (f64::from(cents) / 1200.).exp2() / f64::from(sample_rate);
         assert!(increment_scale.is_finite() && increment_scale > 0.);
-        let fractional_partials = FRACTIONAL_PARTIALS.map(|mut partial| {
-            partial.amplitude = ACTIVE_ENVELOPE.apply(partial.ratio, partial.amplitude);
-
-            partial
-        });
         let mut voice = Self {
             phase: Phase::new(initial_phase.into()),
             increment: Phase::default(),
             increment_scale,
-            sample_rate,
             gains: [0.; MAX_PARTIALS],
-            spectrum: active_spectrum(),
+
             table: shared_sine(),
-            fractional: FractionalBank::new(&fractional_partials, sample_rate, initial_phase),
+            fractional: FractionalBank::new(&profile.fractional, sample_rate, initial_phase),
+            profile,
         };
         voice.set_frequency(frequency);
         voice
     }
 
     pub fn set_frequency(&mut self, frequency: f32) {
-        self.retune(frequency, &drift(self.sample_rate));
-    }
-
-    #[inline]
-    pub(crate) fn retune(&mut self, frequency: f32, motion: &Drift) {
         let step = f64::from(frequency) * self.increment_scale;
         if !step.is_finite() || step <= 0. {
             return;
         }
         self.increment = Phase::new(step);
-        self.spectrum.write_gains(step, motion, &mut self.gains);
+        if let Some(spectrum) = &self.profile.spectrum {
+            spectrum.write_gains(step, &self.profile.motion, &mut self.gains);
+        }
         self.fractional.retune(step);
     }
 
@@ -136,10 +192,10 @@ impl SpectralVoice {
     }
 
     #[inline]
-    pub(crate) fn render(&mut self, motion: &Drift) -> f32 {
-        let harmonic = self
-            .spectrum
-            .lookup(self.table, self.phase, &self.gains, motion);
+    pub(crate) fn render(&mut self, motion: &[Modulation]) -> f32 {
+        let harmonic = self.profile.spectrum.as_ref().map_or(0., |s| {
+            s.lookup(self.table, self.phase, &self.gains, motion)
+        });
         let fractional = self.fractional.render(self.table);
 
         self.phase.advance(self.increment);
@@ -296,15 +352,21 @@ mod tests {
 
         let time = 0.25;
 
-        let before = voice
-            .spectrum
-            .lookup(voice.table, voice.phase, &voice.gains, &at_time(time));
+        let before = voice.profile.spectrum.as_ref().unwrap().lookup(
+            voice.table,
+            voice.phase,
+            &voice.gains,
+            &at_time(time),
+        );
 
         voice.set_frequency(880.0);
 
-        let after = voice
-            .spectrum
-            .lookup(voice.table, voice.phase, &voice.gains, &at_time(time));
+        let after = voice.profile.spectrum.as_ref().unwrap().lookup(
+            voice.table,
+            voice.phase,
+            &voice.gains,
+            &at_time(time),
+        );
 
         assert_eq!(before, after);
     }
@@ -353,7 +415,8 @@ mod tests {
 
     #[test]
     fn audio_spectrum_preserves_active_profile_length() {
-        let spectrum = active_spectrum();
+        let profile = Profile::active(48000.);
+        let spectrum = profile.spectrum.as_ref().unwrap();
 
         assert_eq!(spectrum.capacity(), MAX_PARTIALS);
         assert_eq!(spectrum.active_count(), ACTIVE_PARTIALS.len());

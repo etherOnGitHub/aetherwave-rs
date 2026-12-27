@@ -64,15 +64,15 @@ class SpectralWorklet extends AudioWorkletProcessor {
         this.telemetryBuffer = new Uint8Array(
             TELEMETRY_FRAME_BYTES
         );
+        this.instrumentBuffer = new Uint8Array(88);
         this.telemetrySupported = this.validateTelemetry();
 
         this.port.onmessage = ({ data }) => {
             this.handleMessage(data);
         };
-        this.port.postMessage({
-            type: "ready",
-            sampleRate,
-        });
+        // Acknowledge transport changes only after processing audio.
+        this.starting = false;
+        this.fadeFrames = 0;
     }
     validateTelemetry() {
         const wasm = this.wasm;
@@ -116,10 +116,21 @@ class SpectralWorklet extends AudioWorkletProcessor {
             );
         }
         this.telemetryBuffer.set(this.telemetryView);
+        // Copy both snapshots before posting. WASM memory can grow between blocks.
+        const instrument = this.wasm.audio_instrument_ptr?.(this.processor);
+        if (instrument && instrument + 88 <= memory.byteLength) {
+            if (this.instrumentView?.buffer !== memory || this.instrumentView.byteOffset !== instrument) {
+                this.instrumentView = new Uint8Array(memory, instrument, 88);
+            }
+            this.instrumentBuffer.set(this.instrumentView);
+        } else {
+            this.instrumentBuffer.fill(0);
+        }
 
         this.port.postMessage({
             type: "harmonic-telemetry",
             frame: this.telemetryBuffer,
+            instrument: this.instrumentBuffer,
         });
     }
     advanceTelemetry(frames) {
@@ -232,6 +243,9 @@ class SpectralWorklet extends AudioWorkletProcessor {
                     return;
                 }
 
+                this.starting = data.value > 0;
+                // Fifteen time constants of the processor's 30 ms gain smoother.
+                this.fadeFrames = data.value === 0 ? Math.ceil(sampleRate * 0.45) : 0;
                 this.wasm.audio_set_gain(
                     this.processor,
                     data.value
@@ -433,7 +447,16 @@ class SpectralWorklet extends AudioWorkletProcessor {
                 channel.fill(0);
             }
 
-            return true;
+            this.port.postMessage({ type: "render-error" });
+            this.destroy();
+            return false;
+        }
+        if (this.starting) {
+            this.starting = false;
+            this.port.postMessage({ type: "ready", sampleRate });
+        }
+        if (this.fadeFrames > 0 && (this.fadeFrames -= frames) <= 0) {
+            this.port.postMessage({ type: "paused" });
         }
         this.advanceTelemetry(frames);
 

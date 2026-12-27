@@ -5,6 +5,16 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      AETHERWAVE_TEST_DATABASE_URL: postgres://postgres:ci@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -16,7 +26,8 @@ jobs:
       - run: cargo check --locked --workspace
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
-      - run: cargo check --locked -p aetherwave-frontend --features hydrate --target wasm32-unknown-unknown
+      - run: cargo clippy --locked -p aetherwave-renderer -p aetherwave-frontend --features hydrate --target wasm32-unknown-unknown -- -D warnings
       - run: cargo build --locked --release -p aetherwave-audio --target wasm32-unknown-unknown
       - run: node tools/audio/verify.mjs
+      - run: node tools/audio/verify-telemetry.mjs target/wasm32-unknown-unknown/release/aetherwave_audio.wasm
       - run: cargo run --locked --release -p aetherwave-audio --example profile

@@ -27,9 +27,27 @@ pub async fn start_renderer_with_audio(
     canvas: web_sys::HtmlCanvasElement,
     audio_enabled: impl Fn() -> bool + 'static,
 ) -> Result<(), JsValue> {
-    let context = context::GpuContext::new(canvas)
+    let animation = prepare_renderer(canvas, audio_enabled).await?;
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(error) = animation.await {
+            web_sys::console::error_2(&"aetherwave animation stopped".into(), &error);
+        }
+    });
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+// Let component owners cancel the full loop, including a pending frame.
+pub async fn prepare_renderer(
+    canvas: web_sys::HtmlCanvasElement,
+    audio_enabled: impl Fn() -> bool + 'static,
+) -> Result<impl Future<Output = Result<(), JsValue>> + 'static, JsValue> {
+    let context = context::GpuContext::new(canvas.clone())
         .await
         .map_err(|error| JsValue::from_str(&error))?;
+    if !canvas.is_connected() {
+        return Err("Canvas removed".into());
+    }
     let renderer = renderer::Renderer::new(context);
     renderer
         .render()
@@ -44,13 +62,10 @@ pub async fn start_renderer_with_audio(
         })
         .is_some_and(|query| query.matches());
 
-    if !reduced_motion {
-        wasm_bindgen_futures::spawn_local(async move {
-            if let Err(error) = animation::run(renderer, audio_enabled).await {
-                web_sys::console::error_2(&"aetherwave animation stopped".into(), &error);
-            }
-        });
-    }
-
-    Ok(())
+    Ok(async move {
+        if reduced_motion {
+            return Ok(());
+        }
+        animation::run(renderer, canvas, audio_enabled).await
+    })
 }

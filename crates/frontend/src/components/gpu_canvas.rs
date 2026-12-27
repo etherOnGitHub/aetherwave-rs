@@ -7,24 +7,22 @@ pub fn GpuCanvas() -> impl IntoView {
 
     #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
     {
-        use aetherwave_renderer::start_renderer_with_audio;
-        use wasm_bindgen_futures::spawn_local;
-
+        use aetherwave_renderer::prepare_renderer;
+        use leptos::task::spawn_local_scoped_with_cancellation;
         let session = expect_context::<crate::audio_session::AudioSession>();
 
         canvas_ref.on_load(move |canvas| {
-            spawn_local(async move {
-                match start_renderer_with_audio(canvas, move || session.enabled_untracked()).await {
-                    Ok(()) => {
-                        ready.set(true);
-                    }
-
-                    Err(error) => {
-                        web_sys::console::warn_2(
-                            &"aetherwave GPU initialisation failed:".into(),
-                            &error,
-                        );
-                    }
+            spawn_local_scoped_with_cancellation(async move {
+                let result = async {
+                    let animation =
+                        prepare_renderer(canvas, move || session.enabled_untracked()).await?;
+                    let _ = ready.try_set(true);
+                    animation.await
+                }
+                .await;
+                if let Err(error) = result {
+                    let _ = ready.try_set(false);
+                    web_sys::console::warn_2(&"aetherwave GPU unavailable".into(), &error);
                 }
             });
         });

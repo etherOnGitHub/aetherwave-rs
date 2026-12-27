@@ -36,8 +36,34 @@ pub struct AudioProcessor {
     #[cfg(any(target_arch = "wasm32", test))]
     telemetry: TelemetryFrame,
 
+    #[cfg(any(target_arch = "wasm32", test))]
+    instrument: [u8; 88],
     gain: OnePole,
     target_gain: f32,
+}
+
+#[test]
+fn runtime_instrument_dimensions_survive_retuning() {
+    use crate::profile::{AudioPartial, FractionalPartial};
+    let h = [AudioPartial::new(1, 0.001, 0.02, 0.); 128];
+    let f = [FractionalPartial::new(1.5, 0.001, 0.02, 0.); 128];
+    let make = |x, y| AudioProcessor::seeded_with_profile(48000., 42, &h[..x], &f[..y]);
+    assert!(make(0, 0).is_none());
+    assert!(make(127, 2).is_none());
+    for (x, y) in [(128, 0), (0, 128), (1, 1), (80, 48)] {
+        let mut processor = make(x, y).unwrap();
+        processor.set_gain(0.2);
+        processor
+            .transition_to(HarmonicContext::new(PitchClass::C, Mode::Ionian), 64)
+            .unwrap();
+        assert!(processor.process(128));
+        assert!(processor.left[..128].iter().all(|s| s.is_finite()));
+        assert!(processor.left[..128].iter().any(|s| *s != 0.));
+        assert_eq!(
+            &processor.drone.instrument_frame(&processor.harmony)[2..4],
+            &[x as u8, y as u8]
+        );
+    }
 }
 
 impl AudioProcessor {
@@ -46,14 +72,41 @@ impl AudioProcessor {
             sample_rate,
             HarmonicContext::new(PitchClass::C, Mode::Ionian),
             0,
+            crate::voice::Profile::active(sample_rate),
         )
     }
 
     pub fn seeded(sample_rate: f32, seed: u64) -> Self {
-        Self::with_context(sample_rate, opening_context(seed), seed)
+        Self::with_context(
+            sample_rate,
+            opening_context(seed),
+            seed,
+            crate::voice::Profile::active(sample_rate),
+        )
     }
 
-    fn with_context(sample_rate: f32, context: HarmonicContext, seed: u64) -> Self {
+    /// Prepare a bounded instrument before entering the audio callback.
+    pub fn seeded_with_profile(
+        sample_rate: f32,
+        seed: u64,
+        harmonics: &[crate::profile::AudioPartial],
+        fractional: &[crate::profile::FractionalPartial],
+    ) -> Option<Self> {
+        let profile = crate::voice::Profile::prepare(sample_rate, harmonics, fractional)?;
+        Some(Self::with_context(
+            sample_rate,
+            opening_context(seed),
+            seed,
+            profile,
+        ))
+    }
+
+    fn with_context(
+        sample_rate: f32,
+        context: HarmonicContext,
+        seed: u64,
+        profile: std::sync::Arc<crate::voice::Profile>,
+    ) -> Self {
         assert!(
             sample_rate.is_finite() && sample_rate > 0.0,
             "Sample rate must be positive and finite"
@@ -62,7 +115,7 @@ impl AudioProcessor {
         let harmony =
             HarmonicRuntime::new(context).expect("Initial harmonic context must be valid");
 
-        let drone = Drone::seeded(&harmony, sample_rate, seed);
+        let drone = Drone::prepared(&harmony, sample_rate, seed, profile);
 
         #[cfg(any(target_arch = "wasm32", test))]
         let telemetry = TelemetryFrame::from(harmony.snapshot());
@@ -82,6 +135,8 @@ impl AudioProcessor {
             #[cfg(any(target_arch = "wasm32", test))]
             telemetry,
 
+            #[cfg(any(target_arch = "wasm32", test))]
+            instrument: [0; 88],
             gain: OnePole::new(sample_rate, 0.03),
             target_gain: 0.0,
         }
@@ -145,6 +200,12 @@ impl AudioProcessor {
         self.telemetry = TelemetryFrame::from(snapshot);
 
         std::ptr::from_ref(&self.telemetry)
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn capture_instrument(&mut self) -> *const u8 {
+        self.instrument = self.drone.instrument_frame(&self.harmony);
+        self.instrument.as_ptr()
     }
 
     pub fn output_ptr(&self, channel: u32) -> *const f32 {

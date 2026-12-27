@@ -86,7 +86,7 @@ fn Diagnostics() -> impl IntoView {
         <div class="diagnostics">
             <p>
                 {move || session.telemetry().map_or_else(
-                    || "waitingfor telemetry".to_owned(),
+                    || "waiting for telemetry".to_owned(),
                     |s| format!(
                         "{} {:?} → {} {:?} | {:.1}% | {} moving | {} samples left",
 
@@ -102,6 +102,7 @@ fn Diagnostics() -> impl IntoView {
                     )
                 )}
             </p>
+            <p>{move || session.instrument.get().map(|s| format!("{} voices | {} harmonics | {} fractional",s.mask.count_ones(),s.harmonics,s.fractional))}</p>
             <table>
                 <thead>
                     <tr>
@@ -109,6 +110,7 @@ fn Diagnostics() -> impl IntoView {
                         <th>"Hz"</th>
                         <th>"Target Hz"</th>
                         <th>"Cents"</th>
+                        <th>"Drone Hz / octaves / gain"</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -138,6 +140,11 @@ fn Diagnostics() -> impl IntoView {
                                             format!("{:+.1}", v.cents_displacement)
                                         })}
                                     </td>
+                                    <td>{move || session.instrument.get().map(|s| {
+                                        if s.mask & (1 << i) == 0 { return "off".to_owned(); }
+                                        let [hz, oct, gain] = s.lanes[i];
+                                        format!("{hz:.2} / {oct:+.2} / {gain:.3}")
+                                    })}</td>
                                 </tr>
                             }
                         })

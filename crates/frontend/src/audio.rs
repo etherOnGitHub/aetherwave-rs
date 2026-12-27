@@ -16,7 +16,8 @@ use crate::harmonic_telemetry::{TELEMETRY_FRAME_BYTES, decode_telemetry};
 
 pub struct BrowserAudio {
     pub(crate) seed: u64,
-    context: AudioContext,
+    pub(crate) context: AudioContext,
+    error_listener: Option<Closure<dyn FnMut()>>,
     node: AudioWorkletNode,
     port: MessagePort,
     next_request_id: Cell<u32>,
@@ -24,9 +25,10 @@ pub struct BrowserAudio {
 }
 
 impl BrowserAudio {
-    pub async fn new() -> Result<Self, JsValue> {
-        let seed = Self::generate_session_seed()?;
-        let context = AudioContext::new()?;
+    pub async fn new(context: AudioContext) -> Result<Self, JsValue> {
+        let seed = Self::generate_session_seed().inspect_err(|_| {
+            let _ = context.close();
+        })?;
 
         let result = Self::initialise(&context, seed).await.and_then(|node| {
             let port = node.port()?;
@@ -40,6 +42,7 @@ impl BrowserAudio {
                 port,
                 next_request_id: Cell::new(1),
                 message_listener: None,
+                error_listener: None,
             }),
             Err(error) => {
                 if let Ok(promise) = context.close() {
@@ -111,27 +114,17 @@ impl BrowserAudio {
         self.port.post_message(&message)
     }
 
-    pub(crate) fn stop_conductor(&self) -> Result<(), JsValue> {
-        let message = Object::new();
-
-        Self::set_message_field(&message, "type", JsValue::from_str("stop-conductor"))?;
-
-        self.port.post_message(&message)
-    }
-
-    pub(crate) fn start_random_conductor(&self) -> Result<u64, JsValue> {
-        let seed = Self::generate_session_seed()?;
-
-        self.start_conductor(seed)?;
-
-        Ok(seed)
-    }
-
     pub(crate) fn set_message_handlers(
         &mut self,
+        on_state: impl Fn(&str) + Copy + 'static,
         mut on_command: impl FnMut(HarmonicAcknowledgement) + 'static,
-        mut on_telemetry: impl FnMut(HarmonicSnapshot) + 'static,
+        mut on_telemetry: impl FnMut(HarmonicSnapshot, Option<crate::harmonic_telemetry::Instrument>)
+        + 'static,
     ) {
+        let failure = Closure::<dyn FnMut()>::new(move || on_state("processor-error"));
+        self.node
+            .set_onprocessorerror(Some(failure.as_ref().unchecked_ref()));
+        self.error_listener = Some(failure);
         let listener = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
             let data = event.data();
 
@@ -143,14 +136,33 @@ impl BrowserAudio {
             };
 
             match kind.as_str() {
+                "ready" | "paused" | "render-error" => on_state(&kind),
                 "command-result" => {
+                    if Reflect::get(&data, &"requestId".into()).is_ok_and(|id| id.is_null())
+                        && Reflect::get(&data, &"status".into())
+                            .ok()
+                            .and_then(|v| v.as_f64())
+                            != Some(0.0)
+                    {
+                        on_state("command-error");
+                        return;
+                    }
                     if let Some(ack) = Self::decode_acknowledgement(data) {
                         on_command(ack);
                     }
                 }
                 "harmonic-telemetry" => {
                     if let Some(snapshot) = Self::decode_telemetry_message(&data) {
-                        on_telemetry(snapshot);
+                        let instrument = Reflect::get(&data, &"instrument".into())
+                            .ok()
+                            .and_then(|v| v.dyn_into::<Uint8Array>().ok())
+                            .filter(|v| v.length() == 88)
+                            .and_then(|v| {
+                                let mut bytes = [0; 88];
+                                v.copy_to(&mut bytes);
+                                crate::harmonic_telemetry::Instrument::decode(&bytes)
+                            });
+                        on_telemetry(snapshot, instrument);
                     }
                 }
                 "output-configuration" => {
@@ -272,6 +284,7 @@ impl BrowserAudio {
 
 impl Drop for BrowserAudio {
     fn drop(&mut self) {
+        self.node.set_onprocessorerror(None);
         self.port.set_onmessage(None);
 
         let message = Object::new();
@@ -280,6 +293,7 @@ impl Drop for BrowserAudio {
             let _ = self.port.post_message(&message);
         }
 
+        self.port.close();
         let _ = self.node.disconnect();
 
         let _ = self.context.close();

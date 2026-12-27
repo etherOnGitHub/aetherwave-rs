@@ -1,10 +1,10 @@
 use crate::envelope::SpectralEnvelope;
 
-pub(crate) const MAX_PARTIALS: usize = 128;
+pub const MAX_PARTIALS: usize = 128;
 pub(crate) const ACTIVE_ENVELOPE: SpectralEnvelope = SpectralEnvelope::FLAT;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct AudioPartial {
+pub struct AudioPartial {
     pub harmonic: u16,
     pub amplitude: f32,
     pub drift: f64,
@@ -23,7 +23,7 @@ impl AudioPartial {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct FractionalPartial {
+pub struct FractionalPartial {
     pub ratio: f64,
     pub amplitude: f32,
     pub drift: f64,

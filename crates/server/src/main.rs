@@ -1,4 +1,4 @@
-use aetherwave_server::{config::Config, create_app, shutdown::shutdown_signal};
+use aetherwave_server::{config::Config, create_app_with_database, shutdown::shutdown_signal};
 use any_spawner::Executor;
 use leptos::prelude::*;
 use tokio::net::TcpListener;
@@ -15,7 +15,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let leptos_config = get_configuration(None)?;
     let options = leptos_config.leptos_options;
 
-    let app = create_app(options);
+    // Static deployments can omit PostgreSQL. Configured deployments fail fast.
+    let database = match std::env::var("DATABASE_URL") {
+        Ok(url) => Some(aetherwave_database::connect(&url).await?),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
+    let app = create_app_with_database(options, database);
 
     let listener = TcpListener::bind(config.bind_address).await?;
 

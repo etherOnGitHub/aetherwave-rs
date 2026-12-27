@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 
 // Use the shipped module and model MessagePort's synchronous snapshot of data.
-const module = new WebAssembly.Module(readFileSync("assets/audio/pkg/aetherwave_audio_bg.wasm"));
+const module = new WebAssembly.Module(readFileSync(process.argv[2] ?? "assets/audio/pkg/aetherwave_audio_bg.wasm"));
 const source = readFileSync("assets/audio/spectral-worklet.js", "utf8");
 
 // Catch misspelled ABI exports even on command paths the timing tests never use.
@@ -16,11 +16,15 @@ for (const name of new Set(source.match(/\bwasm\.(audio_\w+)/g)?.map(call => cal
 
 function create(sampleRate = 48000, incompatible = false, seed) {
     let Worklet;
-    const frames = [], replies = [];
+    const frames = [], replies = [], events = [], instruments = [];
     class AudioWorkletProcessor {
         port = { postMessage(message) {
             const copy = structuredClone(message);
-            if (copy.type === "harmonic-telemetry") frames.push(copy.frame);
+            events.push(copy.type);
+            if (copy.type === "harmonic-telemetry") {
+                frames.push(copy.frame);
+                instruments.push(copy.instrument);
+            }
             if (copy.type === "command-result") replies.push(copy);
         }};
     }
@@ -50,7 +54,47 @@ function create(sampleRate = 48000, incompatible = false, seed) {
         }
         if (samples) assert.equal(w.process(null, [[new Float32Array(samples)]]), true);
     }
-    return { frames, send, render, tick, stereo, w };
+    return { events, instruments, frames, send, render, tick, stereo, w };
+}
+
+// A render failure must never acknowledge a running engine.
+{
+    const p = create();
+    p.send("gain", {value: 0.2});
+    assert(!p.events.includes("ready"));
+    assert.equal(p.w.process(null, [[new Float32Array(2049)]]), false);
+    assert(p.events.includes("render-error"));
+    assert(!p.events.includes("ready"));
+}
+{
+    const p = create(48000, false, 42n);
+    p.send("telemetry", {enabled:true});
+    p.send("gain", {value:0.2});
+    p.tick();
+    assert(p.events.includes("ready"));
+    const instrument = p.instruments[0];
+    assert.equal(instrument.length,88);
+    assert.equal(instrument[0],1);
+    assert.equal(instrument[2],4);
+    assert.equal(instrument[3],2);
+    const view = new DataView(instrument.buffer);
+    let sum = 0;
+    for (let i=0; i<7; i++) {
+        if (!(instrument[1] & (1<<i))) continue;
+        assert(view.getFloat32(4+12*i,true)>0);
+        sum += view.getFloat32(12+12*i,true);
+    }
+    assert(Math.abs(sum - 1)<1e-6);
+    p.send("gain",{value:0});
+    p.render(21504);
+    assert(!p.events.includes("paused"));
+    p.tick();
+    assert(p.events.includes("paused"));
+    p.send("gain",{value:0.2});
+    p.tick();
+    assert.equal(p.events.filter(e=>e==="ready").length,2);
+    p.send("destroy");
+    assert.equal(p.tick(),false);
 }
 
 // Capture the opening before the conductor can make its first decision.

@@ -4,37 +4,43 @@ use aetherwave_dsp::{Phase, RatioOscillator, Table, band_gain};
 
 use std::f64::consts::TAU;
 
-pub(crate) struct FractionalBank<const N: usize> {
-    oscillators: [RatioOscillator; N],
-    drift: [Phase; N],
-    drift_steps: [Phase; N],
-    drift_rates: [f64; N],
-    amplitudes: [f32; N],
-    gains: [f32; N],
+pub(crate) struct FractionalBank {
+    oscillators: Box<[RatioOscillator]>,
+    drift: Box<[Phase]>,
+    drift_steps: Box<[Phase]>,
+    drift_rates: Box<[f64]>,
+    amplitudes: Box<[f32]>,
+    gains: Box<[f32]>,
 }
 
-impl<const N: usize> FractionalBank<N> {
-    pub fn new(partials: &[FractionalPartial; N], sample_rate: f32, initial_phase: f32) -> Self {
+impl FractionalBank {
+    pub fn new(partials: &[FractionalPartial], sample_rate: f32, initial_phase: f32) -> Self {
         assert!(sample_rate.is_finite() && sample_rate > 0.0);
 
-        let oscillators = partials.map(|partial| {
-            let phase =
-                Phase::new(f64::from(initial_phase) * partial.ratio + f64::from(partial.phase));
+        let oscillators = partials
+            .iter()
+            .map(|partial| {
+                let phase =
+                    Phase::new(f64::from(initial_phase) * partial.ratio + f64::from(partial.phase));
 
-            RatioOscillator::new(partial.ratio, phase)
-                .expect("Fractional ratio must be positive and finite")
-        });
-        let drift_rates = partials.map(|partial| partial.drift / TAU / f64::from(sample_rate));
+                RatioOscillator::new(partial.ratio, phase)
+                    .expect("Fractional ratio must be positive and finite")
+            })
+            .collect();
+        let drift_rates: Box<[f64]> = partials
+            .iter()
+            .map(|partial| partial.drift / TAU / f64::from(sample_rate))
+            .collect();
 
-        let drift_steps = drift_rates.map(Phase::new);
+        let drift_steps = drift_rates.iter().copied().map(Phase::new).collect();
 
         Self {
             oscillators,
-            drift: [Phase::default(); N],
+            drift: vec![Phase::default(); partials.len()].into_boxed_slice(),
             drift_steps,
             drift_rates,
-            amplitudes: partials.map(|partial| partial.amplitude),
-            gains: [0.0; N],
+            amplitudes: partials.iter().map(|partial| partial.amplitude).collect(),
+            gains: vec![0.0; partials.len()].into_boxed_slice(),
         }
     }
 
@@ -44,7 +50,7 @@ impl<const N: usize> FractionalBank<N> {
             return;
         }
 
-        for i in 0..N {
+        for i in 0..self.oscillators.len() {
             let oscillator = &mut self.oscillators[i];
             let step = fundamental_step * oscillator.ratio();
 
@@ -63,7 +69,7 @@ impl<const N: usize> FractionalBank<N> {
     pub fn render<const L: usize>(&mut self, table: &Table<L>) -> f32 {
         let mut sample = 0.0;
 
-        for i in 0..N {
+        for i in 0..self.oscillators.len() {
             let oscillator = &mut self.oscillators[i];
             let mut phase = oscillator.phase();
 
@@ -132,7 +138,7 @@ mod tests {
 
     #[test]
     fn empty_fractional_bank_is_silent() {
-        let mut bank = FractionalBank::<0>::new(&[], 48_000.0, 0.0);
+        let mut bank = FractionalBank::new(&[], 48_000.0, 0.0);
 
         bank.retune(220.0 / 48_000.0);
 

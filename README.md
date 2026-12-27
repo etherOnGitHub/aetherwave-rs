@@ -6,12 +6,13 @@ The site combines Leptos server rendering and hydration with a GPU renderer and 
 
 ## Local development (PowerShell)
 
-Prerequisites: stable Rust, Docker Desktop with Compose.
+Install stable Rust and the wasm32-unknown-unknown target. Docker Compose is optional for local PostgreSQL.
 
 ```powershell
 git clone https://github.com/etherOnGitHub/aetherwave-rs.git
 Set-Location aetherwave-rs
 Copy-Item .env.example .env
+# Optional PostgreSQL setup. Skip both steps for static mode.
 docker compose up -d postgres
 
 # Load the database URL for this PowerShell session.
@@ -20,6 +21,8 @@ $env:RUST_LOG = "info"
 ./tools/audio/build.ps1
 cargo run -p aetherwave-server
 ```
+
+With `DATABASE_URL` set, startup connects and applies migrations before listening. Use a disposable database for `AETHERWAVE_TEST_DATABASE_URL` because tests also apply migrations. `/health` checks liveness. `/ready` returns 503 if configured PostgreSQL fails a two-second probe.
 
 The server command supplies SSR. Build the hydration bundle separately with cargo-leptos for interactive controls. The audio smoke test below works independently of the site and PostgreSQL.
 

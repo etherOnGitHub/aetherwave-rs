@@ -135,6 +135,11 @@ pub unsafe extern "C" fn audio_telemetry_ptr(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn audio_instrument_ptr(processor: *mut AudioProcessor) -> *const u8 {
+    unsafe { processor.as_mut() }.map_or(ptr::null(), AudioProcessor::capture_instrument)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn audio_telemetry_size() -> u32 {
     TELEMETRY_FRAME_BYTES as u32
 }

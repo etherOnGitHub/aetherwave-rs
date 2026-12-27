@@ -10,7 +10,7 @@ use crate::{
     octave::OctaveTrajectory,
     polyphony::Polyphony,
     unison::UnisonVoice,
-    voice::{Drift, at_time, drift},
+    voice::{Profile, at_time},
 };
 
 const OCTAVE_OFFSETS: [i8; LANE_COUNT] = [-2, 0, -1, 0, -2, 0, -1];
@@ -75,7 +75,11 @@ impl DroneVoice {
     }
 
     #[inline]
-    fn render(&mut self, harmony: &HarmonicRuntime, motion: &Drift) -> [f32; 2] {
+    fn render(
+        &mut self,
+        harmony: &HarmonicRuntime,
+        motion: &[aetherwave_dsp::Modulation],
+    ) -> [f32; 2] {
         self.synchronise(harmony);
 
         let [left, right] = self.voice.render(motion);
@@ -88,7 +92,9 @@ impl DroneVoice {
 
 pub struct Drone {
     voices: VoicePool<DroneVoice, LANE_COUNT>,
-    motion: Drift,
+    motion: Box<[aetherwave_dsp::Modulation]>,
+    #[cfg(any(target_arch = "wasm32", test))]
+    fractional_count: u8,
 
     polyphony: Polyphony,
     pitch_ids: [PitchId; LANE_COUNT],
@@ -96,11 +102,45 @@ pub struct Drone {
 }
 
 impl Drone {
+    // A separate versioned frame keeps the harmony ABI unchanged.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn instrument_frame(&mut self, harmony: &HarmonicRuntime) -> [u8; 88] {
+        let mut frame = [0; 88];
+        frame[..4].copy_from_slice(&[1, 0, self.motion.len() as u8, self.fractional_count]);
+        self.voices.for_each_active_mut(|v| {
+            let i = v.pitch_id.index();
+            frame[1] |= 1 << i;
+            let start = 4 + 12 * i;
+            for (bytes, value) in frame[start..start + 12]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip([
+                    (harmony.frequency(v.pitch_id) * v.octave.current()) as f32,
+                    v.octave.current().log2() as f32,
+                    v.gain,
+                ])
+            {
+                bytes.copy_from_slice(&value.to_le_bytes());
+            }
+        });
+        frame
+    }
+
     pub fn new(harmony: &HarmonicRuntime, sample_rate: f32) -> Self {
         Self::seeded(harmony, sample_rate, 0)
     }
 
     pub fn seeded(harmony: &HarmonicRuntime, sample_rate: f32, seed: u64) -> Self {
+        Self::prepared(harmony, sample_rate, seed, Profile::active(sample_rate))
+    }
+
+    pub(crate) fn prepared(
+        harmony: &HarmonicRuntime,
+        sample_rate: f32,
+        seed: u64,
+        profile: std::sync::Arc<Profile>,
+    ) -> Self {
         const WEIGHTS: [f32; LANE_COUNT] = [1.0, 0.10, 0.55, 0.15, 0.80, 0.20, 0.25];
 
         let polyphony = Polyphony::seeded(seed);
@@ -152,13 +192,24 @@ impl Drone {
 
             let gain = WEIGHTS[i] / total_weight;
 
-            let voice = DroneVoice::follow(harmony, pitch_ids[i], sample_rate, octave_offset, gain);
+            let pitch_id = pitch_ids[i];
+            let octave = OctaveTrajectory::new(octave_offset);
+            let last_frequency = harmony.frequency(pitch_id) as f32 * octave.current() as f32;
+            let voice = DroneVoice {
+                pitch_id,
+                octave,
+                gain,
+                last_frequency,
+                voice: UnisonVoice::prepared(last_frequency, sample_rate, &profile),
+            };
 
             voices.start(voice, 0).expect("One slot per active lane");
         }
         Self {
             voices,
-            motion: drift(sample_rate),
+            motion: profile.motion.clone(),
+            #[cfg(any(target_arch = "wasm32", test))]
+            fractional_count: profile.fractional.len() as u8,
             polyphony,
             pitch_ids,
             voicing,
@@ -224,6 +275,7 @@ impl Drone {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::voice::drift;
     use aetherwave_harmony::{context::HarmonicContext, mode::Mode, pitch::PitchClass};
 
     #[test]

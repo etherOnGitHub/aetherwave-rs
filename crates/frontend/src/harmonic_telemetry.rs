@@ -7,6 +7,61 @@ use aetherwave_harmony::{
     trajectory::{MAX_FREQUENCY_HZ, MIN_FREQUENCY_HZ},
 };
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Instrument {
+    pub mask: u8,
+    pub harmonics: u8,
+    pub fractional: u8,
+    pub lanes: [[f32; 3]; LANE_COUNT],
+}
+
+impl Instrument {
+    pub fn decode(bytes: &[u8; 88]) -> Option<Self> {
+        let [version, mask, harmonics, fractional] = bytes[..4].try_into().ok()?;
+        if version != 1
+            || mask >= 128
+            || !(1..=128).contains(&(u16::from(harmonics) + u16::from(fractional)))
+        {
+            return None;
+        }
+        let mut lanes = [[0.; 3]; LANE_COUNT];
+        for (i, (lane, chunk)) in lanes
+            .iter_mut()
+            .zip(bytes[4..].as_chunks::<12>().0)
+            .enumerate()
+        {
+            for (value, data) in lane.iter_mut().zip(chunk.as_chunks::<4>().0) {
+                *value = f32::from_le_bytes(*data);
+                if !value.is_finite() {
+                    return None;
+                }
+            }
+            if mask & (1 << i) != 0 && (lane[0] <= 0. || !(0.0..=1.0).contains(&lane[2])) {
+                return None;
+            }
+        }
+        Some(Self {
+            mask,
+            harmonics,
+            fractional,
+            lanes,
+        })
+    }
+}
+
+#[test]
+fn instrument_validates_dimensions_and_frequencies() {
+    let mut frame = [0; 88];
+    frame[..4].copy_from_slice(&[1, 1, 126, 2]);
+    frame[4..8].copy_from_slice(&220f32.to_le_bytes());
+    assert_eq!(Instrument::decode(&frame).unwrap().lanes[0][0], 220.);
+    frame[2] = 127;
+    assert!(Instrument::decode(&frame).is_none());
+    frame[2] = 4;
+    frame[4..8].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(Instrument::decode(&frame).is_none());
+}
+
 const TELEMETRY_VERSION: u8 = 1;
 pub(crate) const TELEMETRY_FRAME_BYTES: usize = 128;
 const HEADER_BYTES: usize = 16;

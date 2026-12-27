@@ -17,7 +17,7 @@ pub fn AudioControl() -> impl IntoView {
             {
                 move || {
                     if session.loading() {
-                        "INITIALISING AUDIO"
+                        "UPDATING AUDIO"
                     } else if session.failed() {
                         "RETRY AUDIO"
                     } else if session.enabled() {

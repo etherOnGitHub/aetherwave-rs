@@ -93,7 +93,15 @@ impl Renderer {
     }
 
     pub fn render(&self) -> Result<(), wgpu::SurfaceError> {
-        let frame = self.context.surface.get_current_texture()?;
+        // Retry once after a stale or lost swap chain. Propagate fatal errors.
+        let ctx = &self.context;
+        let frame = match ctx.surface.get_current_texture() {
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                ctx.surface.configure(&ctx.device, &ctx.config);
+                ctx.surface.get_current_texture()?
+            }
+            result => result?,
+        };
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());

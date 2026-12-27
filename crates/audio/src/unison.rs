@@ -1,4 +1,4 @@
-use crate::voice::{Drift, SpectralVoice, at_time, drift, midi_frequency};
+use crate::voice::{Profile, SpectralVoice, at_time, midi_frequency};
 use std::f32::consts::FRAC_PI_4;
 
 const VOICE_COUNT: usize = 5;
@@ -13,7 +13,6 @@ const NORMALISATION: f32 = 1.0 / VOICE_COUNT as f32;
 
 pub struct UnisonVoice {
     voices: [SpectralVoice; VOICE_COUNT],
-    sample_rate: f32,
 
     left_gains: [f32; VOICE_COUNT],
     right_gains: [f32; VOICE_COUNT],
@@ -27,8 +26,16 @@ impl UnisonVoice {
     }
 
     pub fn from_frequency(frequency: f32, sample_rate: f32) -> Self {
+        Self::prepared(frequency, sample_rate, &Profile::active(sample_rate))
+    }
+
+    pub(crate) fn prepared(
+        frequency: f32,
+        sample_rate: f32,
+        profile: &std::sync::Arc<Profile>,
+    ) -> Self {
         let voices = std::array::from_fn(|i| {
-            SpectralVoice::from_frequency(frequency, sample_rate, DETUNE[i], PHASE[i])
+            SpectralVoice::prepared(frequency, sample_rate, DETUNE[i], PHASE[i], profile.clone())
         });
 
         // Normalisation is incorporated into the gains.
@@ -46,7 +53,7 @@ impl UnisonVoice {
 
         Self {
             voices,
-            sample_rate,
+
             left_gains,
             right_gains,
         }
@@ -54,9 +61,8 @@ impl UnisonVoice {
 
     #[inline]
     pub fn set_frequency(&mut self, frequency: f32) {
-        let motion = drift(self.sample_rate);
         for voice in &mut self.voices {
-            voice.retune(frequency, &motion);
+            voice.set_frequency(frequency);
         }
     }
 
@@ -66,7 +72,7 @@ impl UnisonVoice {
     }
 
     #[inline]
-    pub(crate) fn render(&mut self, motion: &Drift) -> [f32; 2] {
+    pub(crate) fn render(&mut self, motion: &[aetherwave_dsp::Modulation]) -> [f32; 2] {
         let mut left = 0.0;
         let mut right = 0.0;
 

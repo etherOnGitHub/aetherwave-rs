@@ -11,7 +11,7 @@ pub use pool::{VoiceId, VoicePool};
 #[cfg(any(target_arch = "wasm32", test))]
 mod abi;
 pub mod polyphony;
-mod profile;
+pub mod profile;
 
 #[cfg(any(target_arch = "wasm32", test))]
 mod telemetry;

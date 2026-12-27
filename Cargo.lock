@@ -64,12 +64,14 @@ dependencies = [
 name = "aetherwave-server"
 version = "0.1.0"
 dependencies = [
+ "aetherwave-database",
  "aetherwave-frontend",
  "any_spawner",
  "axum",
  "leptos",
  "leptos_axum",
  "leptos_meta",
+ "sqlx",
  "tokio",
  "tower",
  "tower-http",
