@@ -1,6 +1,6 @@
 use crate::drone::Drone;
 use crate::texture::Texture;
-use aetherwave_conductor::{ClockError, Conductor};
+use aetherwave_conductor::{ClockError, Conductor, SplitMix64};
 use aetherwave_dsp::OnePole;
 use aetherwave_harmony::{
     context::HarmonicContext,
@@ -13,6 +13,13 @@ use aetherwave_harmony::{
 use crate::telemetry::TelemetryFrame;
 
 const MAX_FRAMES: usize = 2048;
+const OPENING_MODES: [Mode; 5] = [
+    Mode::Ionian,
+    Mode::Dorian,
+    Mode::Lydian,
+    Mode::Mixolydian,
+    Mode::Aeolian,
+];
 
 pub struct AudioProcessor {
     harmony: HarmonicRuntime,
@@ -35,14 +42,25 @@ pub struct AudioProcessor {
 
 impl AudioProcessor {
     pub fn new(sample_rate: f32) -> Self {
+        Self::with_context(
+            sample_rate,
+            HarmonicContext::new(PitchClass::C, Mode::Ionian),
+        )
+    }
+
+    pub fn seeded(sample_rate: f32, seed: u64) -> Self {
+        Self::with_context(sample_rate, opening_context(seed))
+    }
+
+    fn with_context(sample_rate: f32, context: HarmonicContext) -> Self {
         assert!(
             sample_rate.is_finite() && sample_rate > 0.0,
             "Sample rate must be positive and finite"
         );
 
-        let context = HarmonicContext::new(PitchClass::C, Mode::Ionian);
         let harmony =
             HarmonicRuntime::new(context).expect("Initial harmonic context must be valid");
+
         let drone = Drone::new(&harmony, sample_rate);
 
         #[cfg(any(target_arch = "wasm32", test))]
@@ -215,6 +233,13 @@ impl AudioProcessor {
         }
         Ok(())
     }
+}
+
+fn opening_context(seed: u64) -> HarmonicContext {
+    let mut rng = SplitMix64::new(seed ^ 0xA37E_2026);
+    let root = (rng.next_u64() % 12) as u8;
+    let mode = (rng.next_u64() % OPENING_MODES.len() as u64) as usize;
+    HarmonicContext::new(PitchClass::from_index(root), OPENING_MODES[mode])
 }
 
 // Keep the conductor's sample-boundary checks separate from DSP unit tests.

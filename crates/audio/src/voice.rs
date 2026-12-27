@@ -1,30 +1,35 @@
 use aetherwave_dsp::{Modulation, Partial, Phase, Spectrum, Table, shared_sine};
+use aetherwave_waves::{ACTIVE_PROFILE, PARTIAL_COUNT};
 use std::{f64::consts::TAU, sync::OnceLock};
 
-// The original ribbon uses radians/second. Convert once on construction.
-const DRIFT: [f64; 4] = [0.4, -0.15, 0.125, -0.0875];
-pub(crate) type Drift = [Modulation; 4];
+pub(crate) type Drift = [Modulation; PARTIAL_COUNT];
 
 /// Sample the legacy explicit time argument without building a rate schedule.
 pub(crate) fn at_time(seconds: f32) -> Drift {
-    DRIFT.map(|speed| Modulation::new(Phase::new((speed / TAU) * f64::from(seconds)), 0.))
+    ACTIVE_PROFILE.partials.map(|partial| {
+        let hz = partial.drift / TAU;
+
+        Modulation::new(Phase::new(hz * f64::from(seconds)), 0.0)
+    })
 }
 
 pub(crate) fn drift(sample_rate: f32) -> Drift {
-    DRIFT.map(|speed| {
-        let hz = speed / TAU;
+    ACTIVE_PROFILE.partials.map(|partial| {
+        let hz = partial.drift / TAU;
         Modulation::new(Phase::default(), hz / f64::from(sample_rate))
     })
 }
 
-fn ribbon() -> &'static Spectrum<4> {
-    static RIBBON: OnceLock<Spectrum<4>> = OnceLock::new();
-    // Fold master/internal gains and the final half-scale into the amplitudes.
-    RIBBON.get_or_init(|| {
-        Spectrum::new(
-            [(3, 0.0525), (1, 0.0225), (6, 0.195), (10, 0.065)]
-                .map(|(h, a)| Partial::new(h, a, Phase::default())),
-        )
+fn active_spectrum() -> &'static Spectrum<PARTIAL_COUNT> {
+    static SPECTRUM: OnceLock<Spectrum<PARTIAL_COUNT>> = OnceLock::new();
+    SPECTRUM.get_or_init(|| {
+        Spectrum::new(ACTIVE_PROFILE.partials.map(|partial| {
+            Partial::new(
+                partial.harmonic,
+                partial.amplitude,
+                Phase::new(f64::from(partial.phase)),
+            )
+        }))
     })
 }
 
@@ -37,8 +42,8 @@ pub struct SpectralVoice {
     increment: Phase,
     increment_scale: f64,
     sample_rate: f32,
-    gains: [f32; 4],
-    spectrum: &'static Spectrum<4>,
+    gains: [f32; PARTIAL_COUNT],
+    spectrum: &'static Spectrum<PARTIAL_COUNT>,
     table: &'static Table<4096>,
 }
 
@@ -66,8 +71,8 @@ impl SpectralVoice {
             increment: Phase::default(),
             increment_scale,
             sample_rate,
-            gains: [0.; 4],
-            spectrum: ribbon(),
+            gains: [0.; PARTIAL_COUNT],
+            spectrum: active_spectrum(),
             table: shared_sine(),
         };
         voice.set_frequency(frequency);
@@ -85,8 +90,6 @@ impl SpectralVoice {
             return;
         }
         self.increment = Phase::new(step);
-        // Use the unwrapped frequency. A step above Nyquist must never
-        // masquerade as a lower pitch after fixed-point conversion.
         self.gains = self.spectrum.gains(step, motion);
     }
 
@@ -116,21 +119,25 @@ impl SpectralVoice {
 mod tests {
     use super::*;
 
+    // Evaluate the active preset directly, independent of the DSP lookup table.
+    fn analytic_sample(cycles: f64, seconds: f64) -> f64 {
+        ACTIVE_PROFILE
+            .partials
+            .iter()
+            .map(|p| {
+                let phase = TAU * (cycles * f64::from(p.harmonic) + f64::from(p.phase));
+                f64::from(p.amplitude) * (phase + p.drift * seconds).sin()
+            })
+            .sum()
+    }
+
     #[test]
     fn full_length_drift_matches_independent_analytic_waveform() {
         let mut voice = SpectralVoice::from_frequency(220., 48000., 0., 0.);
         let mut motion = drift(48000.);
         for i in 0..192000 {
             let seconds = f64::from(i) / 48000.;
-            let expected: f64 = [
-                (3., 0.0525, 0.4),
-                (1., 0.0225, -0.15),
-                (6., 0.195, 0.125),
-                (10., 0.065, -0.0875),
-            ]
-            .into_iter()
-            .map(|(harmonic, gain, speed)| gain * ((TAU * 220. * harmonic + speed) * seconds).sin())
-            .sum();
+            let expected = analytic_sample(220. * seconds, seconds);
             assert!((f64::from(voice.render(&motion)) - expected).abs() < 2e-7);
             for m in &mut motion {
                 m.advance();
@@ -151,12 +158,11 @@ mod tests {
     }
 
     #[test]
-    fn matches_the_original_ribbon_at_the_same_phase() {
-        let reference = aetherwave_waves::SpectralRibbon::default();
+    fn matches_the_active_profile_at_the_same_phase() {
         let mut voice = SpectralVoice::new(48, 48000.);
         for i in 0..48000 {
             let t = i as f32 / 48000.;
-            let expected = reference.audio_sample(voice.phase(), t);
+            let expected = analytic_sample(f64::from(voice.phase()), f64::from(t)) as f32;
             assert!((voice.next_sample(t) - expected).abs() < 2e-6);
         }
     }

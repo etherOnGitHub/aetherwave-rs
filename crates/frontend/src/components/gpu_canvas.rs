@@ -7,12 +7,14 @@ pub fn GpuCanvas() -> impl IntoView {
 
     #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
     {
-        use aetherwave_renderer::start_renderer;
+        use aetherwave_renderer::start_renderer_with_audio;
         use wasm_bindgen_futures::spawn_local;
+
+        let session = expect_context::<crate::audio_session::AudioSession>();
 
         canvas_ref.on_load(move |canvas| {
             spawn_local(async move {
-                match start_renderer(canvas).await {
+                match start_renderer_with_audio(canvas, move || session.enabled_untracked()).await {
                     Ok(()) => {
                         ready.set(true);
                     }

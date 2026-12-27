@@ -1,5 +1,51 @@
 use super::*;
 
+#[test]
+fn seeded_openings_replay_the_same_stereo_audio() {
+    // Include seeds beyond JavaScript's exact integer range.
+    for seed in [0, 42, 1_u64 << 63, u64::MAX] {
+        let mut a = AudioProcessor::seeded(48_000.0, seed);
+        let mut b = AudioProcessor::seeded(48_000.0, seed);
+        for p in [&mut a, &mut b] {
+            p.set_gain(0.1);
+            p.start_conductor(seed).unwrap();
+            assert!(p.process(512));
+        }
+        assert_eq!(a.harmony.context(), b.harmony.context());
+        assert_eq!(a.left, b.left);
+        assert_eq!(a.right, b.right);
+    }
+}
+
+#[test]
+fn seeded_openings_cover_all_roots_and_modes_with_audible_output() {
+    // Count all draws but render only the first occurrence of each opening.
+    let mut counts = [[0_usize; OPENING_MODES.len()]; 12];
+    for seed in 0..60_000 {
+        let context = opening_context(seed);
+        let mode = OPENING_MODES
+            .iter()
+            .position(|&m| m == context.mode)
+            .unwrap();
+        let count = &mut counts[context.root.index()][mode];
+        *count += 1;
+        if *count == 1 {
+            let mut p = AudioProcessor::seeded(48_000.0, seed);
+            assert_eq!(p.harmony.context(), context);
+            p.set_gain(0.1);
+            assert!(p.process(512));
+            for channel in [&p.left, &p.right] {
+                assert!(channel[..512].iter().all(|x| x.is_finite()));
+                assert!(channel[..512].iter().any(|x| x.abs() > 1e-6));
+            }
+        }
+    }
+    // Broad bounds catch missing or heavily biased choices.
+    for count in counts.into_iter().flatten() {
+        assert!((800..=1200).contains(&count), "{count} openings");
+    }
+}
+
 fn active(seed: u64) -> AudioProcessor {
     let mut p = AudioProcessor::new(48_000.0);
     p.set_gain(0.1);

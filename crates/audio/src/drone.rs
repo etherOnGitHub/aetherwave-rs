@@ -9,7 +9,7 @@ use crate::{
     voice::{Drift, at_time, drift},
 };
 
-const OCTAVE_RATIO: f32 = 0.5;
+const OCTAVE_RATIOS: [f32; LANE_COUNT] = [0.25, 1.00, 0.50, 1.00, 0.25, 1.00, 0.50];
 
 pub struct DroneVoice {
     pitch_id: PitchId,
@@ -114,10 +114,10 @@ impl Drone {
                 harmony,
                 pitch_id,
                 sample_rate,
-                OCTAVE_RATIO,
+                OCTAVE_RATIOS[i],
                 WEIGHTS[i] / total_weight,
             );
-            // The processor's master fade handles the initial attack.
+
             voices.start(voice, 0).expect("one slot per lane");
         }
         Self {
@@ -132,7 +132,6 @@ impl Drone {
         self.voices.mix(|v| v.render(harmony, &motion))
     }
 
-    /// Advance the shared spectral motion exactly once per stereo frame.
     #[inline]
     pub fn render(&mut self, harmony: &HarmonicRuntime) -> [f32; 2] {
         let frame = self.voices.mix(|voice| voice.render(harmony, &self.motion));

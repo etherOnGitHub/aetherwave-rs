@@ -1,9 +1,13 @@
 use crate::context::GpuContext;
 use crate::uniforms::SceneUniforms;
+use crate::uniforms::spectral_waves;
+use aetherwave_waves::{ACTIVE_PROFILE, PARTIAL_COUNT};
 
 use wgpu::util::DeviceExt;
 
 const SHADER: &str = include_str!("../../../shaders/spectrum.wgsl");
+
+const AUDIO_BLEND_SECONDS: f32 = 1.5;
 
 pub struct Renderer {
     context: GpuContext,
@@ -11,6 +15,8 @@ pub struct Renderer {
     uniform_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     uniforms: SceneUniforms,
+    audio_waves: [[f32; 4]; PARTIAL_COUNT],
+    audio_blend: f32,
 }
 
 impl Renderer {
@@ -81,6 +87,8 @@ impl Renderer {
             uniform_buffer,
             bind_group,
             uniforms,
+            audio_waves: spectral_waves(&ACTIVE_PROFILE),
+            audio_blend: 0.0,
         }
     }
 
@@ -121,11 +129,24 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn update(&mut self, elapsed_seconds: f32) {
+    pub fn update(&mut self, elapsed_seconds: f32, audio_enabled: bool) {
         if self.context.resize() {
             self.uniforms.aspect_ratio = self.context.aspect_ratio();
         }
+
+        let delta = (elapsed_seconds - self.uniforms.time).clamp(0.0, 0.1);
+
         self.uniforms.time = elapsed_seconds;
+
+        let target = if audio_enabled { 1.0 } else { 0.0 };
+
+        let smoothing = 1.0 - (-delta / AUDIO_BLEND_SECONDS).exp();
+
+        self.audio_blend += (target - self.audio_blend) * smoothing;
+
+        self.uniforms
+            .blend_waves(&self.audio_waves, self.audio_blend);
+
         self.context.queue.write_buffer(
             &self.uniform_buffer,
             0,

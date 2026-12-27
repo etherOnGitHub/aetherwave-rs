@@ -51,6 +51,7 @@ version = "0.1.0"
 name = "aetherwave-renderer"
 version = "0.1.0"
 dependencies = [
+ "aetherwave-waves",
  "bytemuck",
  "js-sys",
  "wasm-bindgen",

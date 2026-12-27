@@ -14,7 +14,7 @@ for (const name of new Set(source.match(/\bwasm\.(audio_\w+)/g)?.map(call => cal
     assert(functions.has(name), `Missing worklet WASM export: ${name}`);
 }
 
-function create(sampleRate = 48000, incompatible = false) {
+function create(sampleRate = 48000, incompatible = false, seed) {
     let Worklet;
     const frames = [], replies = [];
     class AudioWorkletProcessor {
@@ -35,7 +35,7 @@ function create(sampleRate = 48000, incompatible = false) {
             Worklet = ctor;
         }
     });
-    const w = new Worklet({ processorOptions: { module } });
+    const w = new Worklet({ processorOptions: { module, seed } });
     function send(type, fields = {}, status = 0) {
         w.port.onmessage({ data: { type, ...fields } });
         assert.equal(replies.pop()?.status, status);
@@ -51,6 +51,21 @@ function create(sampleRate = 48000, incompatible = false) {
         if (samples) assert.equal(w.process(null, [[new Float32Array(samples)]]), true);
     }
     return { frames, send, render, tick, stereo, w };
+}
+
+// Capture the opening before the conductor can make its first decision.
+function opening(seed) {
+    const a = create(48000, false, seed);
+    a.send("telemetry", { enabled: true });
+    assert.equal(a.frames.length, 1);
+    a.send("start-conductor", { seed });
+    a.send("destroy");
+    return a.frames[0];
+}
+assert.deepEqual(opening(42n), opening(42n));
+assert.notDeepEqual(opening(0n), opening(0xffff_ffff_ffff_ffffn));
+for (const seed of [42, -1n, 1n << 64n]) {
+    assert.throws(() => create(48000, false, seed), /Invalid session seed/);
 }
 
 // Exercise the actual command dispatch with a full-width seed.

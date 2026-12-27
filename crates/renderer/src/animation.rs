@@ -16,12 +16,12 @@ async fn next_frame() -> Result<f64, JsValue> {
         .ok_or_else(|| JsValue::from_str("Invalid frame timestamp"))
 }
 
-pub async fn run(mut renderer: Renderer) -> Result<(), JsValue> {
+pub async fn run(mut renderer: Renderer, audio_enabled: impl Fn() -> bool) -> Result<(), JsValue> {
     let start = next_frame().await?;
     loop {
         let timestamp = next_frame().await?;
         let elapsed = ((timestamp - start) / 1000.0) as f32;
-        renderer.update(elapsed);
+        renderer.update(elapsed, audio_enabled());
         match renderer.render() {
             Ok(()) => {}
 

@@ -29,7 +29,21 @@ class SpectralWorklet extends AudioWorkletProcessor {
         this.wasm = instance.exports;
         this.memory = this.wasm.memory;
 
-        this.processor = this.wasm.audio_create(sampleRate);
+        const { seed } = options.processorOptions;
+
+        if (
+            seed !== undefined && (
+                typeof seed !== "bigint" ||
+                seed < 0n ||
+                seed > 0xffff_ffff_ffff_ffffn
+            )
+        ) {
+            throw new TypeError("Invalid session seed")
+        }
+
+        this.processor = seed === undefined
+            ? this.wasm.audio_create(sampleRate)
+            : this.wasm.audio_create_seeded(sampleRate, seed);
 
         if (!this.processor) {
             throw new Error("Audio processor allocation failed");

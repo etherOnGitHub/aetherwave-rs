@@ -19,6 +19,14 @@ use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub async fn start_renderer(canvas: web_sys::HtmlCanvasElement) -> Result<(), JsValue> {
+    start_renderer_with_audio(canvas, || false).await
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn start_renderer_with_audio(
+    canvas: web_sys::HtmlCanvasElement,
+    audio_enabled: impl Fn() -> bool + 'static,
+) -> Result<(), JsValue> {
     let context = context::GpuContext::new(canvas)
         .await
         .map_err(|error| JsValue::from_str(&error))?;
@@ -38,7 +46,7 @@ pub async fn start_renderer(canvas: web_sys::HtmlCanvasElement) -> Result<(), Js
 
     if !reduced_motion {
         wasm_bindgen_futures::spawn_local(async move {
-            if let Err(error) = animation::run(renderer).await {
+            if let Err(error) = animation::run(renderer, audio_enabled).await {
                 web_sys::console::error_2(&"aetherwave animation stopped".into(), &error);
             }
         });

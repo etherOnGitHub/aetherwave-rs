@@ -15,6 +15,7 @@ use crate::harmonic_command::{HarmonicAcknowledgement, HarmonicMessage};
 use crate::harmonic_telemetry::{TELEMETRY_FRAME_BYTES, decode_telemetry};
 
 pub struct BrowserAudio {
+    pub(crate) seed: u64,
     context: AudioContext,
     node: AudioWorkletNode,
     port: MessagePort,
@@ -24,14 +25,16 @@ pub struct BrowserAudio {
 
 impl BrowserAudio {
     pub async fn new() -> Result<Self, JsValue> {
+        let seed = Self::generate_session_seed()?;
         let context = AudioContext::new()?;
 
-        let result = Self::initialise(&context).await.and_then(|node| {
+        let result = Self::initialise(&context, seed).await.and_then(|node| {
             let port = node.port()?;
             Ok((node, port))
         });
         match result {
             Ok((node, port)) => Ok(Self {
+                seed,
                 context,
                 node,
                 port,
@@ -47,7 +50,7 @@ impl BrowserAudio {
         }
     }
 
-    async fn initialise(context: &AudioContext) -> Result<AudioWorkletNode, JsValue> {
+    async fn initialise(context: &AudioContext, seed: u64) -> Result<AudioWorkletNode, JsValue> {
         JsFuture::from(context.resume()?).await?;
 
         let window = web_sys::window().ok_or_else(|| JsValue::from_str("Window unavailable"))?;
@@ -71,6 +74,8 @@ impl BrowserAudio {
         web_sys::console::log_1(&"Audio worklet registered".into());
 
         let processor_options = Object::new();
+
+        Self::set_message_field(&processor_options, "seed", JsValue::from(seed))?;
 
         Reflect::set(&processor_options, &JsValue::from_str("module"), &module)?;
 

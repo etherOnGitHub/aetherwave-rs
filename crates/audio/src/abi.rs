@@ -54,6 +54,17 @@ pub extern "C" fn audio_create(sample_rate: f32) -> *mut AudioProcessor {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn audio_create_seeded(sample_rate: f32, seed: u64) -> *mut AudioProcessor {
+    if !sample_rate.is_finite() || sample_rate <= 0.0 {
+        return ptr::null_mut();
+    }
+
+    let processor = Box::new(AudioProcessor::seeded(sample_rate, seed));
+
+    Box::into_raw(processor)
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn audio_destroy(processor: *mut AudioProcessor) {
     if !processor.is_null() {
         unsafe {
@@ -331,6 +342,20 @@ mod tests {
     fn invalid_sample_rates_are_rejected() {
         for sample_rate in [0.0, -1.0, f32::NAN, f32::INFINITY] {
             assert!(audio_create(sample_rate).is_null());
+            assert!(audio_create_seeded(sample_rate, 42).is_null());
+        }
+    }
+
+    #[test]
+    fn seeded_abi_preserves_the_full_session_seed() {
+        // Compare the exported constructor with the native opening before playback.
+        for seed in [0, 42, 1_u64 << 63, u64::MAX] {
+            let p = TestProcessor(audio_create_seeded(SAMPLE_RATE, seed));
+            assert!(!p.0.is_null());
+            let expected = AudioProcessor::seeded(SAMPLE_RATE, seed);
+            // The test wrapper owns this allocation until it drops.
+            let actual = unsafe { &*p.0 };
+            assert_eq!(actual.harmony().context(), expected.harmony().context());
         }
     }
 

@@ -10,6 +10,9 @@ use {
     wasm_bindgen_futures::spawn_local,
 };
 
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+const MASTER_GAIN: f32 = 0.2;
+
 #[derive(Clone, Copy)]
 pub(crate) struct AudioSession {
     enabled: RwSignal<bool>,
@@ -80,7 +83,7 @@ impl AudioSession {
                         audio.stop_conductor()?;
                     }
 
-                    audio.set_gain(if next { 0.1 } else { 0.0 })
+                    audio.set_gain(if next { MASTER_GAIN } else { 0.0 })
                 })
             });
 
@@ -115,11 +118,12 @@ impl AudioSession {
 
                     audio.set_telemetry(true)?;
 
-                    let seed = audio.start_random_conductor()?;
+                    let seed = audio.seed;
+                    audio.start_conductor(seed)?;
 
                     web_sys::console::log_1(&format!("aetherwave conductor seed: {seed}").into());
 
-                    audio.set_gain(0.1)?;
+                    audio.set_gain(MASTER_GAIN)?;
 
                     Ok(audio)
                 });
@@ -172,5 +176,9 @@ impl AudioSession {
                 .harmony
                 .update(|state| state.error = Some("Could not send change.")),
         }
+    }
+    #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+    pub(crate) fn enabled_untracked(self) -> bool {
+        self.enabled.try_get_untracked().unwrap_or(false)
     }
 }

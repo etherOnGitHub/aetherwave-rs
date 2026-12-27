@@ -3,6 +3,7 @@ struct SceneUniforms {
     aspect_ratio: f32,
     density: f32,
     amplitude: f32,
+    waves: array<vec4<f32>, 4>,
 }
 
 @group(0) @binding(0)
@@ -35,30 +36,25 @@ fn vs_main(
 fn oscillator(
     x: f32,
     time: f32,
-    frequency: f32,
-    speed: f32,
-    amplitude: f32
+    wave: vec4<f32>
 ) -> f32 {
-    return sin(x * frequency + time * speed) * amplitude;
+    return sin(x * wave.x + time * wave.y + wave.w) * wave.z;
 }
 
 fn master_oscillator(
     x: f32,
     time: f32
 ) -> f32 {
-    let amplitude = 0.15;
-    let frequency = 1.5;
-    let speed = 0.4;
 
     let primary = oscillator(
-        x, time, frequency, speed, 0.7
+        x, time, scene.waves[0]
     );
 
     let secondary = oscillator(
-        x, time, frequency / 3.0, -speed * 0.375, 0.3
+        x, time, scene.waves[1]
     );
 
-    return (primary + secondary) * amplitude;
+    return (primary + secondary) * 0.15;
 }
 
 @fragment
@@ -93,22 +89,16 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             screen_depth
         ));
 
-    let wave_a = oscillator(
-        x, t, 3.0, 1.0, 0.6
-    );
-
-    let wave_b = oscillator(
-        x, t, 5.0, -0.7, 0.2
-    );
-
     let internal_a = oscillator(
         x + depth * 4.0 / 3.0,
-        t, 3.0, 1.0, 0.6
+        t,
+        scene.waves[2]
     );
 
     let internal_b = oscillator(
         x - depth * 2.0 / 5.0,
-        t, 5.0, -0.7, 0.2
+        t,
+        scene.waves[3]
     );
 
     let displacement =
