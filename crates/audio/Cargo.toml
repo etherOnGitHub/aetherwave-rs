@@ -10,4 +10,6 @@ crate-type = ["cdylib", "rlib"]
 aetherwave-conductor = { path = "../conductor" }
 aetherwave-dsp = { path = "../dsp" }
 aetherwave-harmony = { path = "../harmony" }
+
+[dev-dependencies]
 aetherwave-waves = { path = "../waves" }

@@ -21,7 +21,12 @@ pub struct Wavetable<const L: usize> {
 
 impl<const L: usize> Wavetable<L> {
     pub fn compile<const N: usize>(spectrum: &Spectrum<N>, policy: Normalisation) -> Self {
-        let mut limit = spectrum.0.iter().map(|p| p.harmonic).max().unwrap();
+        let mut limit = spectrum
+            .active_partials()
+            .iter()
+            .map(|p| p.harmonic)
+            .max()
+            .unwrap();
         assert!(
             usize::from(limit) < L / 2,
             "table would alias during compilation"
@@ -30,7 +35,7 @@ impl<const L: usize> Wavetable<L> {
         while limit > 0 {
             let table = Table::generate(|phase| {
                 spectrum
-                    .0
+                    .active_partials()
                     .iter()
                     .filter(|p| p.harmonic <= limit)
                     .map(|p| {

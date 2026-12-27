@@ -1,13 +1,17 @@
 pub mod drone;
+pub mod envelope;
+mod fractional;
+pub mod octave;
 mod pool;
 mod processor;
 mod texture;
 mod unison;
 mod voice;
 pub use pool::{VoiceId, VoicePool};
-
 #[cfg(any(target_arch = "wasm32", test))]
 mod abi;
+pub mod polyphony;
+mod profile;
 
 #[cfg(any(target_arch = "wasm32", test))]
 mod telemetry;

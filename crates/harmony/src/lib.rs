@@ -1,14 +1,17 @@
 pub mod assignment;
 pub mod context;
 pub mod mode;
+pub mod note;
 pub mod pitch;
 pub mod plan;
+pub mod register;
 pub mod registry;
 pub mod runtime;
 pub mod scale;
 pub mod snapshot;
 pub mod trajectory;
 pub mod transition;
+pub mod voicing;
 
 #[cfg(test)]
 mod tests {

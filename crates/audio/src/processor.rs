@@ -45,14 +45,15 @@ impl AudioProcessor {
         Self::with_context(
             sample_rate,
             HarmonicContext::new(PitchClass::C, Mode::Ionian),
+            0,
         )
     }
 
     pub fn seeded(sample_rate: f32, seed: u64) -> Self {
-        Self::with_context(sample_rate, opening_context(seed))
+        Self::with_context(sample_rate, opening_context(seed), seed)
     }
 
-    fn with_context(sample_rate: f32, context: HarmonicContext) -> Self {
+    fn with_context(sample_rate: f32, context: HarmonicContext, seed: u64) -> Self {
         assert!(
             sample_rate.is_finite() && sample_rate > 0.0,
             "Sample rate must be positive and finite"
@@ -61,7 +62,7 @@ impl AudioProcessor {
         let harmony =
             HarmonicRuntime::new(context).expect("Initial harmonic context must be valid");
 
-        let drone = Drone::new(&harmony, sample_rate);
+        let drone = Drone::seeded(&harmony, sample_rate, seed);
 
         #[cfg(any(target_arch = "wasm32", test))]
         let telemetry = TelemetryFrame::from(harmony.snapshot());
@@ -98,6 +99,7 @@ impl AudioProcessor {
         samples: u32,
     ) -> Result<(), RuntimeError> {
         self.harmony.transition_to(target, samples)?;
+        self.drone.transition_voicing(&self.harmony, samples);
 
         self.stop_conductor();
 
@@ -226,6 +228,7 @@ impl AudioProcessor {
             let destination = decision.selection.candidate.context;
 
             if self.harmony.transition_to(destination, samples).is_ok() {
+                self.drone.transition_voicing(&self.harmony, samples);
                 conductor.accept(now)?;
             } else {
                 conductor.reject(now)?;

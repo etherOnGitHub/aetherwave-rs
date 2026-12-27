@@ -1,6 +1,5 @@
 use aetherwave_dsp::Ramp;
 
-/// A stale release must never silence a later occupant of the same slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VoiceId {
     index: usize,
@@ -13,8 +12,6 @@ struct Slot<V> {
     releasing: bool,
 }
 
-/// First-free allocation, with no stealing. A release retains its slot until
-/// the fade completes. Only occupied slots are visited during rendering.
 pub struct VoicePool<V, const N: usize> {
     slots: [Option<Slot<V>>; N],
     generations: [u64; N],
@@ -78,7 +75,6 @@ impl<V, const N: usize> VoicePool<V, N> {
         self.slots[index] = None;
     }
 
-    /// V and the render callback must be real-time safe, including Drop.
     #[inline]
     pub fn mix(&mut self, mut render: impl FnMut(&mut V) -> [f32; 2]) -> [f32; 2] {
         let mut output = [0.; 2];
@@ -97,6 +93,20 @@ impl<V, const N: usize> VoicePool<V, N> {
             }
         }
         output
+    }
+
+    pub fn for_each_active_mut(&mut self, mut visit: impl FnMut(&mut V)) {
+        let mut bits = self.active;
+
+        while bits != 0 {
+            let index = bits.trailing_zeros() as usize;
+
+            bits &= bits - 1;
+
+            if let Some(slot) = self.slots[index].as_mut() {
+                visit(&mut slot.voice);
+            }
+        }
     }
 }
 

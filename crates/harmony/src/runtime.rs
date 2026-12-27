@@ -1,5 +1,6 @@
 use crate::{
     context::HarmonicContext,
+    note::Note,
     pitch::PitchClass,
     registry::{LANE_COUNT, PitchId, PitchRegistry, TransitionError},
     snapshot::{HarmonicSnapshot, VoiceSnapshot},
@@ -38,11 +39,9 @@ impl HarmonicRuntime {
         let mut trajectories = [PitchTrajectory::new(440.0)?; LANE_COUNT];
 
         for lane in registry.lanes() {
-            let midi = 60 + lane.pitch.index() as u8;
+            let note = Note::new(lane.pitch, 4).expect("Every pitch class is valid in octave 4");
 
-            let frequency = Self::midi_to_hz(midi);
-
-            trajectories[lane.id.index()] = PitchTrajectory::new(frequency)?;
+            trajectories[lane.id.index()] = PitchTrajectory::new(note.frequency())?;
         }
 
         Ok(Self {
@@ -51,10 +50,6 @@ impl HarmonicRuntime {
             active_mask: 0,
             settled_context: context,
         })
-    }
-
-    fn midi_to_hz(note: u8) -> f64 {
-        440.0 * 2.0_f64.powf((f64::from(note) - 69.0) / 12.0)
     }
 
     pub fn snapshot(&self) -> HarmonicSnapshot {
@@ -130,17 +125,22 @@ impl HarmonicRuntime {
         self.trajectories[index].progress()
     }
 
-    /// MIDI 54..=77 admits two octaves of every pitch class. Compare against
-    /// their geometric midpoint to minimise distance in cents from the audible
-    /// pitch, even during a glide. At an exact tie prefer the upper octave.
     fn register_target(pitch: PitchClass, current_hz: f64) -> f64 {
-        const LOWEST: u8 = 54;
-        let lower = LOWEST + (pitch.index() as u8 + 12 - LOWEST % 12) % 12;
-        let hz = Self::midi_to_hz(lower);
-        if current_hz < hz * std::f64::consts::SQRT_2 {
-            hz
+        let lowest = Note::new(PitchClass::Fs, 3).expect("F#3 is a valid note");
+
+        let offset = (pitch as i16 - lowest.pitch() as i16).rem_euclid(12);
+
+        let lower = Note::from_midi(lowest.midi() + offset)
+            .expect("Lower register candidate must be valid");
+
+        let lower_hz = lower.frequency();
+
+        let midpoint = lower_hz * std::f64::consts::SQRT_2;
+
+        if current_hz < midpoint {
+            lower_hz
         } else {
-            hz * 2.0
+            lower_hz * 2.0
         }
     }
 
@@ -152,8 +152,6 @@ impl HarmonicRuntime {
         let plan = self.registry.plan_transition(target)?;
         let mut trajectories = self.trajectories;
 
-        // Previously moving shared pitches keep their destination and adopt
-        // the new duration. Each departing lane overrides its destination once.
         let mut destinations = trajectories.map(|t| t.is_active().then_some(t.target_hz()));
         for movement in plan.movements() {
             let i = movement.id.index();
@@ -377,7 +375,9 @@ mod tests {
         h.transition_to(h.context().fifth(), 100).unwrap();
         assert_eq!(h.resolve(PitchClass::Fs), Some(id));
         assert_eq!(start, h.frequency(id));
-        assert_close(h.target_frequency(id), HarmonicRuntime::midi_to_hz(66));
+        let expected = Note::new(PitchClass::Fs, 4).unwrap();
+
+        assert_close(h.target_frequency(id), expected.frequency());
         for _ in 0..25 {
             h.advance();
         }
@@ -602,5 +602,31 @@ mod tests {
 
         assert!(!runtime.is_transitioning());
         assert_eq!(runtime.settled_context(), target);
+    }
+
+    #[test]
+    fn register_target_selects_nearest_octave() {
+        let g3 = Note::new(PitchClass::G, 3).unwrap();
+        let g4 = Note::new(PitchClass::G, 4).unwrap();
+
+        // A low frequency should resolve to G3.
+        assert_close(
+            HarmonicRuntime::register_target(PitchClass::G, 180.0),
+            g3.frequency(),
+        );
+
+        // A higher frequency should resolve to G4.
+        assert_close(
+            HarmonicRuntime::register_target(PitchClass::G, 400.0),
+            g4.frequency(),
+        );
+
+        // An exact midpoint should prefer the upper octave.
+        let midpoint = g3.frequency() * std::f64::consts::SQRT_2;
+
+        assert_close(
+            HarmonicRuntime::register_target(PitchClass::G, midpoint),
+            g4.frequency(),
+        );
     }
 }
