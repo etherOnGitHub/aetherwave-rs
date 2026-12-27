@@ -88,6 +88,8 @@ impl BrowserAudio {
 
         channel_counts.push(&JsValue::from_f64(2.0));
 
+        options.set_output_channel_count(&channel_counts);
+
         options.set_processor_options(Some(&processor_options));
 
         let node = AudioWorkletNode::new_with_options(context, "aetherwave-spectral", &options)?;
@@ -151,6 +153,9 @@ impl BrowserAudio {
                         on_telemetry(snapshot);
                     }
                 }
+                "output-configuration" => {
+                    web_sys::console::log_2(&"aetherwave audio output configuration".into(), &data)
+                }
                 _ => {}
             }
         });
@@ -209,7 +214,7 @@ impl BrowserAudio {
         self.port.post_message(&message)
     }
 
-    // Keep all four commands on the same validated transport path.
+    // Keep harmonic commands on the same validated transport path.
     pub(crate) fn post_harmonic_command(&self, payload: HarmonicMessage) -> Result<u32, JsValue> {
         let request_id = self.next_request_id.get();
 

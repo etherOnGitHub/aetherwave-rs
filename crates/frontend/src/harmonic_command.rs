@@ -1,10 +1,18 @@
-use aetherwave_harmony::{context::HarmonicContext, mode::Mode};
+use aetherwave_harmony::{context::HarmonicContext, mode::Mode, pitch::PitchClass};
 
 const MAX_TRANSITION_SECONDS: f32 = 60.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HarmonicCommand {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Full context remains supported by the protocol; current controls edit one field at a time"
+        )
+    )]
     SetContext(HarmonicContext),
+    SetRoot(PitchClass),
     SetMode(Mode),
     NextFifth,
     PreviousFifth,
@@ -31,6 +39,8 @@ impl HarmonicCommand {
                 Some(context.mode as u8),
             ),
 
+            // The processor supplies the mode when it handles the request.
+            Self::SetRoot(root) => ("set-root", Some(root as u8), None),
             Self::SetMode(mode) => ("set-mode", None, Some(mode as u8)),
 
             Self::NextFifth => ("next-fifth", None, None),
@@ -87,6 +97,7 @@ impl HarmonicAcknowledgement {
     pub(crate) fn decode(command: &str, request_id: f64, status: f64) -> Option<Self> {
         let command = match command {
             "set-context" => "set-context",
+            "set-root" => "set-root",
             "set-mode" => "set-mode",
             "next-fifth" => "next-fifth",
             "previous-fifth" => "previous-fifth",
@@ -111,53 +122,48 @@ impl HarmonicAcknowledgement {
     }
 }
 
-// Acknowledgement confirms the destination, not instantaneous oscillator pitch.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct HarmonyState {
-    pub target: HarmonicContext,
-    pending: Option<(u32, &'static str, HarmonicContext)>,
-    pub error: Option<&'static str>,
-    pub uncertain: bool,
-}
+    pub target: Option<HarmonicContext>,
 
-impl Default for HarmonyState {
-    fn default() -> Self {
-        Self {
-            target: HarmonicContext::new(aetherwave_harmony::pitch::PitchClass::C, Mode::Ionian),
-            pending: None,
-            error: None,
-            uncertain: false,
-        }
-    }
+    pending: Option<(u32, &'static str)>,
+
+    pub error: Option<&'static str>,
 }
 
 impl HarmonyState {
-    pub fn pending(self) -> bool {
+    pub const fn pending(self) -> bool {
         self.pending.is_some()
     }
 
-    pub fn begin(&mut self, id: u32, command: HarmonicCommand, kind: &'static str) {
-        let target = match command {
-            HarmonicCommand::SetContext(context) => context,
-            HarmonicCommand::SetMode(mode) => self.target.with_mode(mode),
-            HarmonicCommand::NextFifth => self.target.fifth(),
-            HarmonicCommand::PreviousFifth => self.target.fourth(),
-        };
-        self.pending = Some((id, kind, target));
+    pub const fn ready(self) -> bool {
+        self.target.is_some() && self.pending.is_none()
+    }
+
+    pub fn observe(&mut self, target: HarmonicContext) {
+        if self.target.is_none() && !self.pending() {
+            self.error = None;
+        }
+        self.target = Some(target);
+    }
+
+    pub fn begin(&mut self, id: u32, kind: &'static str) {
+        self.pending = Some((id, kind));
         self.error = None;
     }
 
     pub fn resolve(&mut self, ack: HarmonicAcknowledgement) {
-        let Some((id, kind, target)) = self.pending else {
+        let Some((id, kind)) = self.pending else {
             return;
         };
         if (id, kind) != (ack.request_id, ack.command) {
             return;
         }
+
         self.pending = None;
+
         if ack.is_accepted() {
-            self.target = target;
-            self.uncertain = false;
+            self.target = None;
         } else {
             self.error = Some("Audio engine rejected the change.");
         }
@@ -166,8 +172,8 @@ impl HarmonyState {
     pub fn expire(&mut self, id: u32) {
         if self.pending.is_some_and(|request| request.0 == id) {
             self.pending = None;
-            self.uncertain = true;
-            self.error = Some("No reply. Select a root to resynchronise.");
+            self.target = None;
+            self.error = Some("No reply from audio engine.");
         }
     }
 }
@@ -192,6 +198,16 @@ mod tests {
                 seconds: 4.0,
             }
         );
+    }
+
+    #[test]
+    fn root_command_omits_mode() {
+        for root in PitchClass::ALL {
+            let message = HarmonicCommand::SetRoot(root).encode(4.0).unwrap();
+            assert_eq!(message.kind, "set-root");
+            assert_eq!(message.root, Some(root as u8));
+            assert_eq!(message.mode, None);
+        }
     }
 
     #[test]
@@ -430,7 +446,13 @@ mod tests {
 
         #[test]
         fn all_harmonic_commands_are_recognised() {
-            for command in ["set-context", "set-mode", "next-fifth", "previous-fifth"] {
+            for command in [
+                "set-context",
+                "set-root",
+                "set-mode",
+                "next-fifth",
+                "previous-fifth",
+            ] {
                 assert!(HarmonicAcknowledgement::decode(command, 1.0, 0.0,).is_some());
             }
         }
@@ -451,41 +473,109 @@ mod state_tests {
     use aetherwave_harmony::pitch::PitchClass;
 
     #[test]
-    fn only_matching_acceptance_changes_the_target() {
-        let mut state = HarmonyState::default();
-        state.begin(1, HarmonicCommand::NextFifth, "next-fifth");
-        assert!(state.pending());
-        let ack = HarmonicAcknowledgement::decode("next-fifth", 1., 0.).unwrap();
-        state.resolve(HarmonicAcknowledgement {
-            request_id: 2,
-            ..ack
-        });
-        state.resolve(HarmonicAcknowledgement {
-            command: "previous-fifth",
-            ..ack
-        });
-        assert_eq!(state.target.root, PitchClass::C);
-        state.resolve(ack);
-        assert_eq!(state.target.root, PitchClass::G);
-        state.begin(2, HarmonicCommand::SetMode(Mode::Dorian), "set-mode");
-        state.expire(1);
-        state.resolve(HarmonicAcknowledgement::decode("set-mode", 2., 5.).unwrap());
-        assert!(state.error.is_some());
+    fn initial_state_has_no_assumed_context() {
+        let state = HarmonyState::default();
+
+        assert!(state.target.is_none());
+        assert!(!state.ready());
         assert!(!state.pending());
-        assert_eq!(state.target.mode, Mode::Ionian);
     }
 
     #[test]
-    fn timeout_then_absolute_context_recovers() {
+    fn seeded_context_is_observed_correctly() {
         let mut state = HarmonyState::default();
-        state.begin(1, HarmonicCommand::PreviousFifth, "previous-fifth");
+
+        let context = HarmonicContext::new(PitchClass::E, Mode::Aeolian);
+
+        state.observe(context);
+
+        assert_eq!(state.target, Some(context));
+        assert!(state.ready());
+    }
+
+    #[test]
+    fn autonomous_changes_update_the_target() {
+        let mut state = HarmonyState::default();
+
+        let opening = HarmonicContext::new(PitchClass::E, Mode::Aeolian);
+
+        let destination = opening.fifth();
+
+        state.observe(opening);
+        state.observe(destination);
+
+        assert_eq!(state.target, Some(destination));
+    }
+
+    #[test]
+    fn acknowledgement_does_not_predict_destination() {
+        let mut state = HarmonyState::default();
+
+        let opening = HarmonicContext::new(PitchClass::E, Mode::Aeolian);
+
+        state.observe(opening);
+        state.begin(1, "next-fifth");
+
+        let ack = HarmonicAcknowledgement::decode("next-fifth", 1.0, 0.0).unwrap();
+
+        state.resolve(ack);
+
+        // Wait for confirmation from the engine.
+        assert!(!state.pending());
+        assert!(state.target.is_none());
+        assert!(!state.ready());
+
+        state.observe(opening.fifth());
+
+        assert!(state.ready());
+        assert_eq!(state.target, Some(opening.fifth()));
+    }
+
+    #[test]
+    fn stale_acknowledgement_is_ignored() {
+        let mut state = HarmonyState::default();
+
+        state.begin(2, "next-fifth");
+
+        let stale = HarmonicAcknowledgement::decode("next-fifth", 1.0, 0.0).unwrap();
+
+        state.resolve(stale);
+
+        assert!(state.pending());
+    }
+
+    #[test]
+    fn rejected_command_preserves_confirmed_context() {
+        let mut state = HarmonyState::default();
+
+        let context = HarmonicContext::new(PitchClass::D, Mode::Dorian);
+
+        state.observe(context);
+        state.begin(1, "set-mode");
+
+        state.resolve(HarmonicAcknowledgement::decode("set-mode", 1.0, 5.0).unwrap());
+
+        assert_eq!(state.target, Some(context));
+        assert!(state.error.is_some());
+        assert!(!state.pending());
+    }
+
+    #[test]
+    fn timeout_recovers_from_fresh_telemetry() {
+        let mut state = HarmonyState::default();
+
+        state.begin(1, "previous-fifth");
         state.expire(1);
-        state.resolve(HarmonicAcknowledgement::decode("previous-fifth", 1., 0.).unwrap());
-        assert!(state.uncertain);
-        let target = HarmonicContext::new(PitchClass::D, Mode::Dorian);
-        state.begin(2, HarmonicCommand::SetContext(target), "set-context");
-        state.resolve(HarmonicAcknowledgement::decode("set-context", 2., 0.).unwrap());
-        assert_eq!(state.target, target);
-        assert!(!state.uncertain);
+
+        assert!(!state.pending());
+        assert!(!state.ready());
+
+        let confirmed = HarmonicContext::new(PitchClass::A, Mode::Dorian);
+
+        state.observe(confirmed);
+
+        assert!(state.ready());
+        assert_eq!(state.target, Some(confirmed));
+        assert!(state.error.is_none());
     }
 }

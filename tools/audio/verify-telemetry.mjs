@@ -68,6 +68,22 @@ for (const seed of [42, -1n, 1n << 64n]) {
     assert.throws(() => create(48000, false, seed), /Invalid session seed/);
 }
 
+// Interrupt a mode glide before another telemetry frame can reach the UI.
+const rootChange = create(48000, false, 42n);
+rootChange.send("telemetry", { enabled: true });
+const staleMode = rootChange.frames[0][4];
+const newMode = staleMode === 2 ? 9 : 2;
+rootChange.send("set-mode", { mode: newMode, seconds: 4 });
+rootChange.send("set-root", { root: 7, seconds: 1 });
+rootChange.send("set-root", { root: 12, seconds: 1 }, 2);
+rootChange.send("set-root", { root: 0, seconds: -1 }, 4);
+rootChange.render(1600);
+const target = rootChange.frames.at(-1);
+assert.equal(target[3], 7);
+assert.equal(target[4], newMode);
+assert.equal(target[6], staleMode);
+rootChange.send("destroy");
+
 // Exercise the actual command dispatch with a full-width seed.
 const session = create();
 session.send("start-conductor", { seed: 0xffff_ffff_ffff_ffffn });

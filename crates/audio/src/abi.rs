@@ -208,6 +208,30 @@ pub unsafe extern "C" fn audio_previous_fifth(processor: *mut AudioProcessor, se
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn audio_set_root(
+    processor: *mut AudioProcessor,
+    root: u32,
+    seconds: f32,
+) -> u32 {
+    let Some(processor) = (unsafe { processor.as_mut() }) else {
+        return STATUS_NULL_PROCESSOR;
+    };
+    let Some(root) = decode_pitch(root) else {
+        return STATUS_INVALID_PITCH;
+    };
+    if !valid_duration(seconds) {
+        return STATUS_INVALID_DURATION;
+    }
+
+    // Keep the live target mode, even if the conductor started a glide since the last UI frame.
+    let target = HarmonicContext::new(root, processor.harmony().context().mode);
+    match processor.transition_seconds(target, seconds) {
+        Ok(()) => STATUS_OK,
+        Err(_) => STATUS_TRANSITION_FAILED,
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn audio_set_mode(
     processor: *mut AudioProcessor,
     mode: u32,

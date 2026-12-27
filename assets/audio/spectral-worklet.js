@@ -56,6 +56,8 @@ class SpectralWorklet extends AudioWorkletProcessor {
 
         this.samples = [null, null];
 
+        this.outputReported = false;
+
         this.telemetryEnabled = false;
         this.telemetryAccumulator = 0;
         this.telemetryView = null;
@@ -316,6 +318,26 @@ class SpectralWorklet extends AudioWorkletProcessor {
                 break;
             }
 
+            case "set-root": {
+                // Never forward a mode from a potentially stale UI snapshot.
+                if (!this.validPitch(data.root)) {
+                    this.respond(data, STATUS.INVALID_PITCH);
+                    return;
+                }
+                if (!this.validDuration(data.seconds)) {
+                    this.respond(data, STATUS.INVALID_DURATION);
+                    return;
+                }
+                if (typeof this.wasm.audio_set_root !== "function") {
+                    this.respond(data, STATUS.UNKNOWN_COMMAND);
+                    return;
+                }
+                this.respond(data, this.wasm.audio_set_root(
+                    this.processor, data.root, data.seconds
+                ));
+                break;
+            }
+
             case "set-mode": {
                 if (!this.validMode(data.mode)) {
                     this.respond(
@@ -389,6 +411,17 @@ class SpectralWorklet extends AudioWorkletProcessor {
         }
 
         const frames = channels[0].length;
+
+        if (!this.outputReported) {
+            this.port.postMessage({
+                type: "output-configuration",
+                channels: channels.length,
+                frames,
+                sampleRate,
+            });
+
+            this.outputReported = true;
+        }
 
         const success = this.wasm.audio_process(
             this.processor,

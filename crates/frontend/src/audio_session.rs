@@ -90,6 +90,9 @@ impl AudioSession {
             if let Some(result) = result {
                 match result {
                     Ok(()) => {
+                        self.harmony.set(HarmonyState::default());
+                        self.telemetry.set(None);
+
                         self.enabled.set(next);
                         self.failed.set(false);
                     }
@@ -112,6 +115,18 @@ impl AudioSession {
                                 .try_update(|state| state.resolve(acknowledgement));
                         },
                         move |snapshot| {
+                            let target = snapshot.target_context;
+
+                            if self
+                                .harmony
+                                .try_get_untracked()
+                                .is_some_and(|state| state.target != Some(target))
+                            {
+                                let _ = self.harmony.try_update(|state| {
+                                    state.observe(target);
+                                });
+                            }
+
                             let _ = self.telemetry.try_set(Some(snapshot));
                         },
                     );
@@ -148,8 +163,7 @@ impl AudioSession {
     }
     #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
     pub(crate) fn send(self, command: HarmonicCommand, seconds: f32) {
-        // Serialize only until acknowledgement. A glide can still be interrupted.
-        if !self.enabled.get_untracked() || self.harmony.get_untracked().pending() {
+        if !self.enabled.get_untracked() || !self.harmony.get_untracked().ready() {
             return;
         }
         let Some(message) = command.encode(seconds) else {
@@ -162,9 +176,7 @@ impl AudioSession {
         });
         match result {
             Some(Ok(id)) => {
-                self.harmony
-                    .update(|state| state.begin(id, command, message.kind));
-                // A lost reply leaves relative commands ambiguous. Recover with an absolute context.
+                self.harmony.update(|state| state.begin(id, message.kind));
                 set_timeout(
                     move || {
                         let _ = self.harmony.try_update(|state| state.expire(id));
