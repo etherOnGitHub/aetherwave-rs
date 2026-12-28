@@ -77,12 +77,11 @@ impl AudioProcessor {
     }
 
     pub fn seeded(sample_rate: f32, seed: u64) -> Self {
-        Self::with_context(
-            sample_rate,
-            opening_context(seed),
-            seed,
-            crate::voice::Profile::active(sample_rate),
-        )
+        // Generate once per session, before the worklet starts rendering.
+        let (harmonics, fractional) =
+            crate::instrument::GeneratedInstrument::seeded(seed).into_playback();
+        Self::seeded_with_profile(sample_rate, seed, &harmonics, &fractional)
+            .expect("generated instrument and sample rate must be valid")
     }
 
     /// Prepare a bounded instrument before entering the audio callback.

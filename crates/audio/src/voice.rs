@@ -54,8 +54,16 @@ pub(crate) struct Profile {
 
 impl Profile {
     pub fn active(rate: f32) -> Arc<Self> {
-        Self::prepare(rate, &ACTIVE_PARTIALS, &FRACTIONAL_PARTIALS)
-            .expect("valid default instrument")
+        // The static preset owns its envelope. Other banks arrive already shaped.
+        let mut harmonics = ACTIVE_PARTIALS;
+        let mut fractional = FRACTIONAL_PARTIALS;
+        for p in &mut harmonics {
+            p.amplitude = ACTIVE_ENVELOPE.apply(p.harmonic.into(), p.amplitude);
+        }
+        for p in &mut fractional {
+            p.amplitude = ACTIVE_ENVELOPE.apply(p.ratio, p.amplitude);
+        }
+        Self::prepare(rate, &harmonics, &fractional).expect("valid default instrument")
     }
 
     pub fn prepare(
@@ -89,18 +97,10 @@ impl Profile {
             .iter()
             .map(|p| Modulation::new(Phase::default(), p.drift / TAU / f64::from(rate)))
             .collect();
-        let mut shaped = harmonics.to_vec();
-        for p in &mut shaped {
-            p.amplitude = ACTIVE_ENVELOPE.apply(p.harmonic.into(), p.amplitude);
-        }
-        let mut fractional = Box::<[_]>::from(fractional);
-        for p in &mut fractional {
-            p.amplitude = ACTIVE_ENVELOPE.apply(p.ratio, p.amplitude);
-        }
         Some(Arc::new(Self {
-            spectrum: build_spectrum(&shaped),
+            spectrum: build_spectrum(harmonics),
             motion,
-            fractional,
+            fractional: fractional.into(),
         }))
     }
 }

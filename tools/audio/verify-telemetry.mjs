@@ -75,8 +75,8 @@ function create(sampleRate = 48000, incompatible = false, seed) {
     const instrument = p.instruments[0];
     assert.equal(instrument.length,88);
     assert.equal(instrument[0],1);
-    assert.equal(instrument[2],4);
-    assert.equal(instrument[3],2);
+    assert.equal(instrument[2],31);
+    assert.equal(instrument[3],32);
     const view = new DataView(instrument.buffer);
     let sum = 0;
     for (let i=0; i<7; i++) {
@@ -96,6 +96,43 @@ function create(sampleRate = 48000, incompatible = false, seed) {
     p.send("destroy");
     assert.equal(p.tick(),false);
 }
+
+// Exercise the shipped seeded path through a glide at maximum master gain.
+// Seed 105 is sparse, 45 is dense, and 432 uses all 64 fractional slots.
+function audition(seed, rate) {
+    const p = create(rate, false, seed);
+    p.send("telemetry", { enabled: true });
+    p.send("gain", { value: 0.2 });
+    const header = p.instruments[0].slice(0, 4);
+    const blocks = Math.ceil(rate / 128);
+    const pcm = new Float32Array(blocks * 256);
+    try {
+        for (let i = 0; i < blocks; i++) {
+            if (i === Math.floor(blocks / 4)) p.send("next-fifth", { seconds: 0.5 });
+            assert.equal(p.tick(), true);
+            pcm.set(p.stereo[0], i * 256);
+            pcm.set(p.stereo[1], i * 256 + 128);
+        }
+        assert.deepEqual(p.instruments.at(-1).slice(0, 4), header);
+        assert(pcm.every(x => Number.isFinite(x) && Math.abs(x) < 1));
+        return pcm;
+    } finally {
+        p.send("destroy");
+    }
+}
+
+for (const rate of [44100, 48000, 96000]) {
+    const levels = [105n, 45n, 432n].map(seed => {
+        const pcm = audition(seed, rate);
+        const rms = Math.sqrt(pcm.reduce((sum, x) => sum + x * x, 0) / pcm.length);
+        assert(rms > 0.0001);
+        return rms;
+    });
+    // Allow for different pitches, voice weights and unison interference.
+    assert(Math.max(...levels) / Math.min(...levels) < 2);
+}
+assert.deepEqual(audition(42n, 48000), audition(42n, 48000));
+console.log("Seeded stereo replay, glide and level checks passed");
 
 // Capture the opening before the conductor can make its first decision.
 function opening(seed) {
