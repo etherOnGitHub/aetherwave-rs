@@ -1,4 +1,5 @@
 use crate::drone::Drone;
+use crate::fx::FxBus;
 use crate::texture::Texture;
 use aetherwave_conductor::{ClockError, Conductor, SplitMix64};
 use aetherwave_dsp::OnePole;
@@ -25,6 +26,7 @@ pub struct AudioProcessor {
     harmony: HarmonicRuntime,
     drone: Drone,
     texture: Texture,
+    fx: FxBus,
     sample_rate: f32,
     sample_position: u64,
 
@@ -123,6 +125,7 @@ impl AudioProcessor {
             harmony,
             drone,
             texture: Texture::new(sample_rate),
+            fx: FxBus::new(sample_rate),
             sample_rate,
             sample_position: 0,
 
@@ -143,7 +146,7 @@ impl AudioProcessor {
 
     pub fn set_gain(&mut self, gain: f32) {
         if gain.is_finite() {
-            self.target_gain = gain.clamp(0.0, 0.2);
+            self.target_gain = gain.clamp(0.0, 0.99);
         }
     }
 
@@ -247,8 +250,12 @@ impl AudioProcessor {
 
             let [texture_l, texture_r] = self.texture.next_sample();
 
-            self.left[i] = left * texture_l * gain;
-            self.right[i] = right * texture_r * gain;
+            let input = [left * texture_l, right * texture_r];
+
+            let [processed_l, processed_r] = self.fx.process(input);
+
+            self.left[i] = processed_l * gain;
+            self.right[i] = processed_r * gain;
 
             self.harmony.advance();
 

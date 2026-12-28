@@ -11,7 +11,7 @@ use {
 };
 
 #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
-const MASTER_GAIN: f32 = 0.2;
+const MASTER_GAIN: f32 = 0.8;
 
 #[derive(Clone, Copy)]
 pub(crate) struct AudioSession {

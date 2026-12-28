@@ -1,6 +1,7 @@
 pub mod drone;
 pub mod envelope;
 mod fractional;
+mod fx;
 pub mod instrument;
 pub mod octave;
 mod pool;
