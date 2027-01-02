@@ -16,6 +16,12 @@ pub(crate) struct Instrument {
 }
 
 impl Instrument {
+    // The shared scale still moves when a drone lane has no voice.
+    pub fn active_lane(&self, index: usize) -> Option<[f32; 3]> {
+        let lane = self.lanes.get(index)?;
+        (self.mask & (1 << index) != 0).then_some(*lane)
+    }
+
     pub fn decode(bytes: &[u8; 88]) -> Option<Self> {
         let [version, mask, harmonics, fractional] = bytes[..4].try_into().ok()?;
         if version != 1
@@ -47,6 +53,19 @@ impl Instrument {
             lanes,
         })
     }
+}
+
+#[test]
+fn disabled_lane_does_not_hide_later_voices() {
+    let instrument = Instrument {
+        mask: 0b101,
+        harmonics: 1,
+        fractional: 0,
+        lanes: [[440., 0., 0.5]; LANE_COUNT],
+    };
+    assert!(instrument.active_lane(0).is_some());
+    assert_eq!(instrument.active_lane(1), None);
+    assert!(instrument.active_lane(2).is_some());
 }
 
 #[test]

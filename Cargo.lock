@@ -38,6 +38,8 @@ dependencies = [
  "aetherwave-renderer",
  "js-sys",
  "leptos",
+ "serde",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -71,7 +73,11 @@ dependencies = [
  "leptos",
  "leptos_axum",
  "leptos_meta",
+ "serde",
+ "serde_json",
+ "sha2",
  "sqlx",
+ "subtle",
  "tokio",
  "tower",
  "tower-http",
@@ -614,10 +620,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "669a445ee724c5c69b1b06fe0b63e70a1c84bc9bb7d9696cd4f4e3ec45050408"
 
 [[package]]
-name = "effects"
-version = "0.1.0"
-
-[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -702,10 +704,6 @@ dependencies = [
  "event-listener",
  "pin-project-lite",
 ]
-
-[[package]]
-name = "example"
-version = "0.1.0"
 
 [[package]]
 name = "find-msvc-tools"

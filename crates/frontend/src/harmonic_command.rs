@@ -16,6 +16,8 @@ pub(crate) enum HarmonicCommand {
     SetMode(Mode),
     NextFifth,
     PreviousFifth,
+    Automatic,
+    Manual,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -46,6 +48,8 @@ impl HarmonicCommand {
             Self::NextFifth => ("next-fifth", None, None),
 
             Self::PreviousFifth => ("previous-fifth", None, None),
+            Self::Automatic => ("start-conductor", None, None),
+            Self::Manual => ("stop-conductor", None, None),
         };
 
         Some(HarmonicMessage {
@@ -101,6 +105,8 @@ impl HarmonicAcknowledgement {
             "set-mode" => "set-mode",
             "next-fifth" => "next-fifth",
             "previous-fifth" => "previous-fifth",
+            "start-conductor" => "start-conductor",
+            "stop-conductor" => "stop-conductor",
             _ => return None,
         };
         if !(1.0..=f64::from(u32::MAX)).contains(&request_id) || request_id.fract() != 0.0 {
@@ -124,6 +130,7 @@ impl HarmonicAcknowledgement {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct HarmonyState {
+    pub manual: bool,
     pub target: Option<HarmonicContext>,
 
     pending: Option<(u32, &'static str)>,
@@ -163,7 +170,11 @@ impl HarmonyState {
         self.pending = None;
 
         if ack.is_accepted() {
-            self.target = None;
+            // Each accepted pitch edit stops the conductor in the processor.
+            self.manual = kind != "start-conductor";
+            if !matches!(kind, "start-conductor" | "stop-conductor") {
+                self.target = None;
+            }
         } else {
             self.error = Some("Audio engine rejected the change.");
         }
@@ -182,6 +193,21 @@ impl HarmonyState {
 mod tests {
     use super::*;
     use aetherwave_harmony::pitch::PitchClass;
+
+    #[test]
+    fn conductor_switches_only_on_matching_success() {
+        let mut state = HarmonyState::default();
+        for (id, command, manual) in [
+            (1, HarmonicCommand::Manual, true),
+            (2, HarmonicCommand::Automatic, false),
+            (3, HarmonicCommand::NextFifth, true),
+        ] {
+            let kind = command.encode(0.).unwrap().kind;
+            state.begin(id, kind);
+            state.resolve(HarmonicAcknowledgement::decode(kind, f64::from(id), 0.).unwrap());
+            assert_eq!(state.manual, manual);
+        }
+    }
 
     #[test]
     fn context_command_encodes_correctly() {

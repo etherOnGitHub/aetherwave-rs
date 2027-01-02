@@ -74,6 +74,36 @@ pub unsafe extern "C" fn audio_destroy(processor: *mut AudioProcessor) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn audio_hover(processor: *mut AudioProcessor, group: u32, element: u32) {
+    if let Some(processor) = unsafe { processor.as_mut() } {
+        processor.hover_element(group as usize, element as usize);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn audio_expression(
+    processor: *mut AudioProcessor,
+    x: f32,
+    y: f32,
+    scroll: f32,
+) {
+    if let Some(processor) = unsafe { processor.as_mut() } {
+        processor.expression(x, y, scroll);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn audio_play_element(
+    processor: *mut AudioProcessor,
+    group: u32,
+    element: u32,
+) {
+    if let Some(processor) = unsafe { processor.as_mut() } {
+        processor.play_element(group as usize, element as usize);
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn audio_set_gain(processor: *mut AudioProcessor, gain: f32) {
     if let Some(processor) = unsafe { processor.as_mut() } {
         processor.set_gain(gain);

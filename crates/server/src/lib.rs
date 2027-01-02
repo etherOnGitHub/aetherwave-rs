@@ -1,6 +1,7 @@
 pub mod config;
 pub mod shutdown;
 
+mod private;
 mod routes;
 mod shell;
 
@@ -46,11 +47,13 @@ pub fn create_app_with_database(options: LeptosOptions, database: Option<sqlx::P
 
     let shell_options = options.clone();
 
+    let private = private::routes(shell_options.clone(), private::load());
     Router::new()
+        .merge(private)
         .route(
             "/",
             get(render_app_to_stream(move || {
-                shell::shell(shell_options.clone())
+                shell::shell(shell_options.clone(), None)
             })),
         )
         .route("/ready", get(routes::ready).with_state(database))

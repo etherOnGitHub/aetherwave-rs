@@ -3,7 +3,7 @@ mod low_pass;
 mod reverb;
 use low_pass::StereoLowPass;
 
-use crate::fx::reverb::StereoReverb;
+pub(crate) use crate::fx::reverb::StereoReverb;
 
 const LOW_PASS_HZ: f32 = 17_000.0;
 const REVERB_MIX: f32 = 0.33;

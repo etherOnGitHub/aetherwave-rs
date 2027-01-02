@@ -57,6 +57,55 @@ function create(sampleRate = 48000, incompatible = false, seed) {
     return { events, instruments, frames, send, render, tick, stereo, w };
 }
 
+// Compare actual worklet output against an identical drone without interactions.
+{
+    const a = create(48000, false, 42n);
+    const b = create(48000, false, 42n);
+    const play = (group, element) => a.w.port.onmessage({data: {type: "play-element", group, element}});
+    const gain = value => [a,b].forEach(p => p.send("gain", {value}));
+    const render = n => [a,b].forEach(p => p.render(n));
+    const memory = a.w.memory.buffer;
+    play(0, 0);
+    gain(0.8);
+    play(-1, 2);
+    play(0, 2.5);
+    render(256);
+    assert.deepEqual(a.stereo, b.stereo);
+    for (let group = 0; group < 12; group++) play(group, group % 7);
+    render(4096);
+    assert.notDeepEqual(a.stereo, b.stereo);
+    assert(a.stereo.every(channel => channel.every(sample => Number.isFinite(sample) && Math.abs(sample) < 1)));
+    gain(0);
+    play(2, 0);
+    render(22016);
+    gain(0.8);
+    render(4096);
+    assert.deepEqual(a.stereo, b.stereo);
+    assert.equal(a.w.memory.buffer, memory);
+    console.log("Seeded ensemble, opt-in, mute and resume passed");
+}
+
+// A stationary pointer should keep sounding after a full one-shot or arp.
+// Once released, only the unchanged drone should remain.
+{
+    const held = create(48000, false, 42n);
+    const reference = create(48000, false, 42n);
+    const send = (type, fields = {}) => held.w.port.onmessage({data: {type, ...fields}});
+    const render = samples => [held, reference].forEach(p => p.render(samples));
+    send("hover-element", {group: 0, element: 1});
+    for (const p of [held, reference]) p.send("gain", {value: 0.8});
+    render(1024);
+    assert.deepEqual(held.stereo, reference.stereo);
+    send("hover-element", {group: 0, element: 1});
+    send("expression", {x: 0.1, y: 0.4, scroll: 0.9});
+    render(48000 * 4);
+    assert.notDeepEqual(held.stereo, reference.stereo);
+    send("release-element");
+    render(48000 * 3);
+    assert.deepEqual(held.stereo, reference.stereo);
+    console.log("Continuous hover and natural release passed");
+}
+
 // A render failure must never acknowledge a running engine.
 {
     const p = create();

@@ -15,6 +15,8 @@ use crate::harmonic_command::{HarmonicAcknowledgement, HarmonicMessage};
 use crate::harmonic_telemetry::{TELEMETRY_FRAME_BYTES, decode_telemetry};
 
 pub struct BrowserAudio {
+    interactions: std::cell::RefCell<Option<crate::interactions::Listeners>>,
+    spectrum: std::cell::RefCell<Option<crate::infrared::Display>>,
     pub(crate) seed: u64,
     pub(crate) context: AudioContext,
     error_listener: Option<Closure<dyn FnMut()>>,
@@ -36,6 +38,8 @@ impl BrowserAudio {
         });
         match result {
             Ok((node, port)) => Ok(Self {
+                interactions: Default::default(),
+                spectrum: Default::default(),
                 seed,
                 context,
                 node,
@@ -214,7 +218,18 @@ impl BrowserAudio {
         Self::set_message_field(&message, "type", JsValue::from_str("gain"))?;
         Self::set_message_field(&message, "value", JsValue::from_f64(f64::from(gain)))?;
 
-        self.port.post_message(&message)
+        self.port.post_message(&message)?;
+        // The input listeners and the visualiser share the opt-in audio lifetime.
+        *self.interactions.borrow_mut() =
+            (gain > 0.).then(|| crate::interactions::Listeners::new(self.port.clone()));
+        *self.spectrum.borrow_mut() = if gain > 0. {
+            crate::infrared::Display::start(&self.context, &self.node)
+                .inspect_err(|e| web_sys::console::warn_2(&"Spectrum unavailable".into(), e))
+                .ok()
+        } else {
+            None
+        };
+        Ok(())
     }
 
     pub(crate) fn set_telemetry(&self, enabled: bool) -> Result<(), JsValue> {
@@ -233,6 +248,9 @@ impl BrowserAudio {
         let message = Object::new();
 
         Self::set_message_field(&message, "type", JsValue::from_str(payload.kind))?;
+        if payload.kind == "start-conductor" {
+            Self::set_message_field(&message, "seed", JsValue::from(self.seed))?;
+        }
 
         Self::set_message_field(
             &message,
@@ -284,6 +302,8 @@ impl BrowserAudio {
 
 impl Drop for BrowserAudio {
     fn drop(&mut self) {
+        self.interactions.get_mut().take();
+        self.spectrum.get_mut().take();
         self.node.set_onprocessorerror(None);
         self.port.set_onmessage(None);
 

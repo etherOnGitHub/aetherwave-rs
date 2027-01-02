@@ -29,7 +29,7 @@ fn diffuse(mut x: f32, stages: &mut [DelayLine; 4]) -> f32 {
     x
 }
 
-pub(super) struct StereoReverb {
+pub(crate) struct StereoReverb {
     // Independent stereo pre-delay.
     pre_delay: [DelayLine; 2],
 
@@ -69,6 +69,23 @@ fn hadamard(input: [f32; 8]) -> [f32; 8] {
 
 impl StereoReverb {
     pub(super) fn new(sample_rate: f32) -> Self {
+        Self::with_decay(sample_rate, DECAY_SECONDS)
+    }
+
+    // Keep interaction reflections out of the drone's long feedback network.
+    pub(crate) fn clear(&mut self) {
+        for line in self
+            .pre_delay
+            .iter_mut()
+            .chain(self.diffusers.iter_mut().flatten())
+            .chain(&mut self.delays)
+        {
+            line.clear();
+        }
+        self.damping.fill(0.);
+    }
+
+    pub(crate) fn with_decay(sample_rate: f32, seconds_to_decay: f32) -> Self {
         assert!(sample_rate.is_finite() && sample_rate > 0.0);
 
         // Convert durations into whole sample counts.
@@ -91,7 +108,7 @@ impl StereoReverb {
         let feedback = lengths.map(|length| {
             let seconds = length as f64 / f64::from(sample_rate);
 
-            10.0_f64.powf(-3.0 * seconds / f64::from(DECAY_SECONDS)) as f32
+            10.0_f64.powf(-3.0 * seconds / f64::from(seconds_to_decay)) as f32
         });
 
         // Calculate a one-pole damping filter coefficient.
@@ -116,7 +133,7 @@ impl StereoReverb {
     }
 
     #[inline]
-    pub(super) fn process(&mut self, input: [f32; 2]) -> [f32; 2] {
+    pub(crate) fn process(&mut self, input: [f32; 2]) -> [f32; 2] {
         // Delay the incoming stereo signal.
         let left = self.pre_delay[0].process(input[0]);
         let right = self.pre_delay[1].process(input[1]);

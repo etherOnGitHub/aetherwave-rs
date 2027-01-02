@@ -2,7 +2,10 @@ use aetherwave_frontend::App;
 use leptos::prelude::*;
 use leptos_meta::MetaTags;
 
-pub fn shell(options: LeptosOptions) -> impl IntoView {
+pub fn shell(
+    options: LeptosOptions,
+    profile: Option<aetherwave_frontend::Profile>,
+) -> impl IntoView {
     view! {
         <!DOCTYPE html>
         <html lang="en">
@@ -23,7 +26,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <MetaTags/>
             </head>
             <body>
-                <App/>
+                <App profile=profile/>
             </body>
         </html>
     }

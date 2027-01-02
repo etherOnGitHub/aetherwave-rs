@@ -111,9 +111,10 @@ nav a {
   text-decoration: none;
 }
 
-nav a:hover,
-.body-copy a:hover {
+.site-shell a:hover {
   color: var(--blue-4);
+  text-decoration: underline;
+  text-underline-offset: .25em;
 }
 
 .audio-control {
@@ -267,6 +268,147 @@ h2 {
   }
 }
 
+/* Ghost Signal. Leave the server-rendered text sharp when motion is disabled. */
+@media (prefers-reduced-motion: no-preference) {
+  /* Each word reserves its final width, so decoding never reflows the title. */
+  .decode {
+    position: relative;
+    display: inline-block;
+    --delay: 0ms;
+    animation: resolve-word 420ms ease-out var(--delay) backwards;
+  }
+
+  .decode:nth-child(2) { --delay: 100ms; }
+  .decode:nth-child(3) { --delay: 190ms; }
+  .decode:nth-child(4) { --delay: 280ms; }
+
+  /* Remove both animations offscreen so re-entry starts a fresh decode. */
+  .decode-reset .decode,
+  .decode-reset .decode::before {
+    animation: none;
+  }
+
+  /* Share the translucent palette across the hero and letter reveals. */
+  .site-shell {
+    --blue-copy: color-mix(in srgb, var(--blue-4) 42%, transparent);
+    --red-copy: color-mix(in srgb, var(--red-2) 42%, transparent);
+    --blue-glow: color-mix(in srgb, var(--blue-4) 32%, transparent);
+    --red-glow: color-mix(in srgb, var(--red-2) 32%, transparent);
+  }
+
+  .signal-letter {
+    animation: signal-letter 360ms ease-out backwards;
+  }
+
+  :focus-within:is(.body-copy, .project a) .signal-letter {
+    animation: none;
+  }
+
+  @keyframes signal-letter {
+    0% {
+      opacity: 0;
+      text-shadow: -.65em -.12em .09em var(--blue-copy),
+                    .65em .12em .09em var(--red-copy),
+                   -.65em -.12em .32em var(--blue-glow),
+                    .65em .12em .32em var(--red-glow);
+    }
+    24% {
+      opacity: 1;
+      text-shadow: -.38em -.08em .06em var(--blue-copy),
+                    .38em .08em .06em var(--red-copy),
+                   -.38em -.08em .24em var(--blue-glow),
+                    .38em .08em .24em var(--red-glow);
+    }
+    75% {
+      text-shadow: .06em 0 .04em var(--blue-copy),
+                  -.06em 0 .04em var(--red-copy),
+                   .06em 0 .16em var(--blue-glow),
+                  -.06em 0 .16em var(--red-glow);
+    }
+    100% {
+      opacity: 1;
+      text-shadow: inherit;
+    }
+  }
+
+  /* Empty alternative text keeps the scrambled characters decorative. */
+  .decode::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    pointer-events: none;
+    user-select: none;
+    color: var(--blue-copy);
+    text-shadow: .045em 0 .04em var(--red-copy),
+                 0 0 .16em var(--blue-glow),
+                 .045em 0 .16em var(--red-glow);
+    animation: scramble 300ms steps(1) var(--delay) backwards;
+  }
+
+  @keyframes scramble {
+    0%   { content: "01//+01_01" / ""; }
+    33%  { content: "#7_10/01+" / ""; }
+    66%  { content: "1/0+_11//" / ""; }
+    100% { content: ""; }
+  }
+
+  @keyframes resolve-word {
+    0%, 55% { color: transparent; }
+    56% {
+      color: var(--foreground);
+      text-shadow: -5px 0 .04em var(--blue-copy), 5px 0 .04em var(--red-copy),
+                   -5px 0 .16em var(--blue-glow), 5px 0 .16em var(--red-glow);
+    }
+    100% { color: var(--foreground); text-shadow: none; }
+  }
+
+  /* View progress tracks both scroll directions. Only affect the outer bands. */
+  @supports (animation-timeline: view()) {
+    main :where(h1, h2, h3, .eyebrow, .hero-subtitle, .project > span, .project p, .body-copy, .project a) {
+      --split: .25em;
+      --blur: 1.5px;
+      --edge: .55;
+      animation: ghost-focus auto linear both;
+      animation-timeline: view(block);
+    }
+
+    main :is(h1, h2, h3) {
+      --split: .095em;
+      --blur: 4px;
+      --edge: .28;
+    }
+
+    /* Keep the same soft separation when the hero scrolls out of focus. */
+    .hero :is(h1, .eyebrow, .hero-subtitle) {
+      --edge-shadows: calc(-1 * var(--split)) 0 .04em var(--blue-copy),
+                      var(--split) 0 .04em var(--red-copy),
+                      calc(-1 * var(--split)) 0 .16em var(--blue-glow),
+                      var(--split) 0 .16em var(--red-glow);
+    }
+
+    /* Keep keyboard navigation legible even at the viewport boundary. */
+    main :is(.body-copy, .project a):focus-within {
+      animation: none;
+    }
+
+    @keyframes ghost-focus {
+      0%, 100% {
+        opacity: var(--edge);
+        filter: blur(var(--blur));
+        text-shadow: var(--edge-shadows, calc(-1 * var(--split)) 0 var(--blue-4),
+                         var(--split) 0 var(--red-2));
+      }
+      16%, 84% {
+        opacity: 1;
+        filter: none;
+        text-shadow: none;
+      }
+    }
+  }
+}
+
 /* ========================================
    GPU RENDERING ENVIRONMENT
    ======================================== */
@@ -288,6 +430,43 @@ h2 {
 /* Override the previous two-column hero layout. */
 .hero .hero-layout {
   grid-template-columns: minmax(0, 1fr);
+}
+
+/* A separate heatmap keeps the seven playable bands below the hero intact. */
+.infrared {
+  width: 100%;
+  height: clamp(88px, 10vw, 148px);
+  display: block;
+  opacity: .86;
+  background: linear-gradient(0deg, rgb(40 103 237 / .09), transparent);
+  border-bottom: 1px solid var(--line);
+}
+
+.hero .portrait-layout {
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  padding-block: 2rem;
+}
+
+.portrait {
+  justify-self: end;
+  width: min(100%, 420px);
+  height: auto;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+}
+
+.instrument-panel > summary {
+  width: fit-content;
+  cursor: pointer;
+  padding: 1.25rem 0;
+  font: 12px ui-monospace, Consolas, monospace;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+
+@media (max-width: 720px) {
+  .hero .portrait-layout { grid-template-columns: minmax(0, 1fr); }
+  .portrait { grid-row: 1; justify-self: start; width: min(58vw, 260px); }
 }
 
 /* GPU rendering container. */

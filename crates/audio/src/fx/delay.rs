@@ -4,6 +4,10 @@ pub(super) struct DelayLine {
 }
 
 impl DelayLine {
+    pub(super) fn clear(&mut self) {
+        self.buffer.fill(0.);
+    }
+
     pub(super) fn new(samples: usize) -> Self {
         assert!(samples > 0);
 

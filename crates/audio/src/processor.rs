@@ -14,6 +14,7 @@ use aetherwave_harmony::{
 use crate::telemetry::TelemetryFrame;
 
 const MAX_FRAMES: usize = 2048;
+mod ensemble;
 const OPENING_MODES: [Mode; 5] = [
     Mode::Ionian,
     Mode::Dorian,
@@ -25,6 +26,7 @@ const OPENING_MODES: [Mode; 5] = [
 pub struct AudioProcessor {
     harmony: HarmonicRuntime,
     drone: Drone,
+    ensemble: ensemble::Ensemble,
     texture: Texture,
     fx: FxBus,
     sample_rate: f32,
@@ -124,6 +126,7 @@ impl AudioProcessor {
         Self {
             harmony,
             drone,
+            ensemble: ensemble::Ensemble::new(seed, sample_rate),
             texture: Texture::new(sample_rate),
             fx: FxBus::new(sample_rate),
             sample_rate,
@@ -146,6 +149,10 @@ impl AudioProcessor {
 
     pub fn set_gain(&mut self, gain: f32) {
         if gain.is_finite() {
+            // Let the existing fade finish, then discard any old tails before resuming.
+            if self.target_gain == 0.0 && gain > 0.0 {
+                self.ensemble.reset();
+            }
             self.target_gain = gain.clamp(0.0, 0.99);
         }
     }
@@ -254,8 +261,10 @@ impl AudioProcessor {
 
             let [processed_l, processed_r] = self.fx.process(input);
 
-            self.left[i] = processed_l * gain;
-            self.right[i] = processed_r * gain;
+            // Keep the drone's processing independent, sharing only the master fade.
+            let [l, r] = self.ensemble.sample(&self.harmony);
+            self.left[i] = (processed_l + l) * gain;
+            self.right[i] = (processed_r + r) * gain;
 
             self.harmony.advance();
 

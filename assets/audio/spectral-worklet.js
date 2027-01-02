@@ -72,6 +72,7 @@ class SpectralWorklet extends AudioWorkletProcessor {
         };
         // Acknowledge transport changes only after processing audio.
         this.starting = false;
+        this.ensembleEnabled = false;
         this.fadeFrames = 0;
     }
     validateTelemetry() {
@@ -188,6 +189,29 @@ class SpectralWorklet extends AudioWorkletProcessor {
         }
 
         switch (data.type) {
+            // Fire and forget. Musical gestures never enter the command ACK queue.
+            case "expression": {
+                if (this.ensembleEnabled && Number.isFinite(data.x) &&
+                    Number.isFinite(data.y) && Number.isFinite(data.scroll)) {
+                    this.wasm.audio_expression(this.processor, data.x, data.y, data.scroll);
+                }
+                break;
+            }
+            case "release-element": {
+                if (this.ensembleEnabled) this.wasm.audio_hover(this.processor, 0xffffffff, 0);
+                break;
+            }
+            case "hover-element":
+            case "play-element": {
+                if (this.ensembleEnabled && Number.isInteger(data.group) &&
+                    Number.isInteger(data.element) && data.group >= 0 && data.group < 12 &&
+                    data.element >= 0 && data.element <= 127) {
+                    const play = data.type === "hover-element" ?
+                        this.wasm.audio_hover : this.wasm.audio_play_element;
+                    play(this.processor, data.group, data.element);
+                }
+                break;
+            }
             case "start-conductor": {
                 if (
                     typeof data.seed !== "bigint" ||
@@ -244,6 +268,10 @@ class SpectralWorklet extends AudioWorkletProcessor {
                 }
 
                 this.starting = data.value > 0;
+                if (!this.starting && this.ensembleEnabled) {
+                    this.wasm.audio_hover(this.processor, 0xffffffff, 0);
+                }
+                this.ensembleEnabled = this.starting;
                 // Fifteen time constants of the processor's 30 ms gain smoother.
                 this.fadeFrames = data.value === 0 ? Math.ceil(sampleRate * 0.45) : 0;
                 this.wasm.audio_set_gain(

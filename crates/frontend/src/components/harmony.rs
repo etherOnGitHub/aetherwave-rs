@@ -16,12 +16,21 @@ pub(super) fn Harmony() -> impl IntoView {
 
     view! {
         <section class="harmony" aria-label="Drone harmony">
+            <div class="harmony-row" role="group" aria-label="Conductor">
+                <button disabled=controls_disabled aria-pressed=move || (!state.get().manual).to_string()
+                    on:click=move |_| if state.get_untracked().manual { send(HarmonicCommand::Automatic) }>"Automatic"</button>
+                <button disabled=controls_disabled aria-pressed=move || state.get().manual.to_string()
+                    on:click=move |_| if !state.get_untracked().manual { send(HarmonicCommand::Manual) }>"Manual"</button>
+            </div>
             <div class="harmony-row">
                 <button disabled=controls_disabled on:click=move |_| send(HarmonicCommand::PreviousFifth)>"← Previous fifth"</button>
                 <button disabled=controls_disabled on:click=move |_| send(HarmonicCommand::NextFifth)>"Next fifth →"</button>
                 <label>"Glide "
                     <input type="range" min="0" max="60" step="0.5" value="4"
-                        on:input=move |ev| if let Ok(value) = event_target_value(&ev).parse() { seconds.set(value); }/>
+                        on:input=move |ev| if let Ok(value) = event_target_value(&ev).parse() {
+                            seconds.set(value);
+                            if !state.get_untracked().manual { send(HarmonicCommand::Manual); }
+                        }/>
                     {move || format!("{} s", seconds.get())}
                 </label>
             </div>
@@ -117,6 +126,8 @@ fn Diagnostics() -> impl IntoView {
                     {(0..aetherwave_harmony::registry::LANE_COUNT)
                         .map(|i| {
                             let voice = Memo::new(move |_| {
+                                // Skip silent lanes before subscribing to pitch updates.
+                                session.instrument.get()?.active_lane(i)?;
                                 session.telemetry().map(|s| s.voices[i])
                             });
 
@@ -141,9 +152,10 @@ fn Diagnostics() -> impl IntoView {
                                         })}
                                     </td>
                                     <td>{move || session.instrument.get().map(|s| {
-                                        if s.mask & (1 << i) == 0 { return "off".to_owned(); }
-                                        let [hz, oct, gain] = s.lanes[i];
-                                        format!("{hz:.2} / {oct:+.2} / {gain:.3}")
+                                        match s.active_lane(i) {
+                                            Some([hz, oct, gain]) => format!("{hz:.2} / {oct:+.2} / {gain:.3}"),
+                                            None => "off".to_owned(),
+                                        }
                                     })}</td>
                                 </tr>
                             }

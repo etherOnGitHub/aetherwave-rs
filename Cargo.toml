@@ -9,9 +9,7 @@ members = [
     "crates/waves", 
     "crates/audio",
     "crates/dsp",
-    "crates/effects", 
     "crates/harmony", 
-    "crates/example", 
     "crates/conductor",
 ]
 
@@ -68,6 +66,7 @@ axum = "0.8.9"
 tokio = { version = "1", features = [
     "macros",
     "rt-multi-thread",
+    "fs",
     "net",
     "signal",
 ] }
